@@ -48,18 +48,14 @@ function authHeaders() {
   const token = getToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
-function currentPageFile() {
-  return location.pathname.split('/').pop() || 'index.html';
-}
-
 // Wires the header's login/logout button on every page. If requireAuth is
-// true and nobody's logged in, redirects straight to login.html (remembering
+// true and nobody's logged in, redirects straight to /login (remembering
 // where to come back to) instead of rendering the page — call this first and
 // skip the rest of the page's own script when it returns false.
 function initAuthNav(requireAuth) {
   const user = getStoredUser();
   if (requireAuth && !user) {
-    location.href = `login.html?next=${encodeURIComponent(currentPageFile())}`;
+    location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
     return false;
   }
   const btn = document.getElementById('authToggle');
@@ -68,9 +64,9 @@ function initAuthNav(requireAuth) {
     btn.addEventListener('click', () => {
       if (getStoredUser()) {
         clearAuth();
-        location.href = 'index.html';
+        location.href = '/';
       } else {
-        location.href = `login.html?next=${encodeURIComponent(currentPageFile())}`;
+        location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
       }
     });
   }

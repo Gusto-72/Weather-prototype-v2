@@ -12,10 +12,10 @@
 <div id="app">
   <header>
     <div class="header-inner">
-      <a href="index.html" class="brand"><h1>Squallcast</h1></a>
+      <a href="/" class="brand"><h1>Squallcast</h1></a>
       <nav class="site-nav">
-        <a href="index.html">Home</a>
-        <a href="leaderboard.html">🏆 Leaderboard</a>
+        <a href="/">Home</a>
+        <a href="/leaderboard">🏆 Leaderboard</a>
       </nav>
       <button type="button" class="header-btn" id="authToggle">Log in</button>
     </div>
@@ -37,7 +37,7 @@ if (initAuthNav(true)) {
       const res = await fetch('/api/me/reports', { headers: authHeaders() });
       if (res.status === 401) {
         clearAuth();
-        location.href = 'login.html?next=gallery.html';
+        location.href = '/login?next=/gallery';
         return;
       }
       const rows = await res.json();
@@ -48,7 +48,7 @@ if (initAuthNav(true)) {
       galleryGrid.innerHTML = rows.map(r => {
         const meta = tagMeta(r.weather_tag);
         return `
-          <a class="gallery-card" href="photo.html?id=${r.id}">
+          <a class="gallery-card" href="/photo?id=${r.id}">
             <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
             <div class="gallery-card-body">
               <div class="gallery-tag">${meta.label}</div>

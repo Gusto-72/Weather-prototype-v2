@@ -64,7 +64,10 @@ const upload = multer({
 const app = express();
 app.use(express.json());
 app.use('/uploads', express.static(UPLOAD_DIR));
-app.use(express.static(path.join(__dirname, 'frontend')));
+// extensions: ['html'] lets /report resolve to frontend/report.html etc,
+// so the address bar never shows the .html suffix. The literal *.html URLs
+// still work too (it's a fallback, not a rewrite), so no links break.
+app.use(express.static(path.join(__dirname, 'frontend'), { extensions: ['html'] }));
 
 // --- Accounts ---
 

@@ -13,11 +13,11 @@
 <div id="app">
   <header>
     <div class="header-inner">
-      <a href="index.html" class="brand"><h1>Squallcast</h1></a>
+      <a href="/" class="brand"><h1>Squallcast</h1></a>
       <p id="reportCount">— loading reports —</p>
       <nav class="site-nav">
-        <a href="leaderboard.html">🏆 Leaderboard</a>
-        <a href="gallery.html">🖼️ My gallery</a>
+        <a href="/leaderboard">🏆 Leaderboard</a>
+        <a href="/gallery">🖼️ My gallery</a>
       </nav>
       <button type="button" class="header-btn" id="authToggle">Log in</button>
     </div>
@@ -25,7 +25,7 @@
   <div id="map"></div>
 </div>
 
-<a class="fab" href="report.html">
+<a class="fab" href="/report">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
   Report weather
 </a>
@@ -109,7 +109,7 @@ function buildPopupHtml(r) {
       <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)}</div>
       <div class="popup-actions">
         <button class="like-btn" data-action="like">♡ <span class="like-count">${r.likes}</span></button>
-        <a href="photo.html?id=${r.id}" class="view-full-link">View full →</a>
+        <a href="/photo?id=${r.id}" class="view-full-link">View full →</a>
       </div>
       <div class="comment-list" data-comments>Loading comments…</div>
       <form class="comment-form" data-comment-form>
