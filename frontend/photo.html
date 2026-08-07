@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Photo — Squallcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <a href="index.html" class="brand"><h1>Squallcast</h1></a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="gallery.html">🖼️ My gallery</a>
+      </nav>
+      <button type="button" class="header-btn" id="authToggle">Log in</button>
+    </div>
+  </header>
+
+  <div class="page-body">
+    <button type="button" class="cancel-link" id="backBtn" style="text-align:left;margin:0 0 12px;">← Back</button>
+    <div id="photoDetail" class="detail-card">Loading…</div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+initAuthNav(false);
+
+document.getElementById('backBtn').addEventListener('click', () => {
+  if (document.referrer && document.referrer.includes(location.host)) history.back();
+  else location.href = 'index.html';
+});
+
+const reportId = new URLSearchParams(location.search).get('id');
+const photoDetail = document.getElementById('photoDetail');
+
+(async function load() {
+  if (!reportId) {
+    photoDetail.textContent = 'No photo specified.';
+    return;
+  }
+  try {
+    const res = await fetch(`/api/reports/${reportId}`);
+    if (!res.ok) throw new Error('Not found');
+    const report = await res.json();
+    photoDetail.innerHTML = buildDetailHtml(report);
+    wireInteractions(photoDetail, reportId);
+  } catch (err) {
+    photoDetail.textContent = 'Could not load this photo.';
+  }
+})();
+</script>
+</body>
+</html>

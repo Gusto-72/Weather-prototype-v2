@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Report weather — Squallcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <a href="index.html" class="brand"><h1>Squallcast</h1></a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="leaderboard.html">🏆 Leaderboard</a>
+        <a href="gallery.html">🖼️ My gallery</a>
+      </nav>
+      <button type="button" class="header-btn" id="authToggle">Log in</button>
+    </div>
+  </header>
+
+  <div class="page-body">
+    <div class="sheet">
+      <h2>What's it doing outside?</h2>
+      <div class="posting-as" id="postingAsStatus"></div>
+      <form id="reportForm">
+        <label>Condition</label>
+        <div class="tag-grid" id="tagGrid"></div>
+
+        <label>Photo</label>
+        <div class="file-row">
+          <input type="file" id="photoInput" accept="image/*" capture="environment" />
+        </div>
+
+        <label>Note</label>
+        <textarea id="noteInput" placeholder="e.g. Heavy hail just started downtown, temp dropped fast"></textarea>
+
+        <div class="geo-status" id="geoStatus">Locating you…</div>
+
+        <button type="submit" class="submit-btn" id="submitBtn" disabled>Locating…</button>
+        <div class="form-error" id="formError"></div>
+        <a class="cancel-link" href="index.html">Cancel</a>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+if (initAuthNav(true)) {
+  const DEFAULT_CENTER = { lat: 46.0569, lng: 14.5058 }; // same fallback as the map's default view
+
+  let selectedTag = null;
+  let userLoc = null;
+
+  const tagGrid = document.getElementById('tagGrid');
+  TAGS.forEach(t => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tag-btn';
+    btn.dataset.key = t.key;
+    btn.innerHTML = t.icon + '<span>' + t.label + '</span>';
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tag-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedTag = t.key;
+    });
+    tagGrid.appendChild(btn);
+  });
+
+  const submitBtn = document.getElementById('submitBtn');
+  const geoStatus = document.getElementById('geoStatus');
+  const formError = document.getElementById('formError');
+
+  document.getElementById('postingAsStatus').textContent = `Posting as ${getStoredUser().username}`;
+
+  function locate() {
+    if (!navigator.geolocation) {
+      geoStatus.textContent = 'Geolocation not supported — using default location instead.';
+      userLoc = DEFAULT_CENTER;
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+      return;
+    }
+    geoStatus.textContent = 'Locating you…';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        userLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        geoStatus.textContent = `Location locked: ${userLoc.lat.toFixed(4)}, ${userLoc.lng.toFixed(4)}`;
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Submit report';
+      },
+      (err) => {
+        geoStatus.textContent = 'Could not get GPS location — using default location instead.';
+        userLoc = DEFAULT_CENTER;
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Submit report';
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }
+  locate();
+
+  document.getElementById('reportForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formError.style.display = 'none';
+
+    if (!selectedTag) {
+      formError.textContent = 'Pick a condition first.';
+      formError.style.display = 'block';
+      return;
+    }
+    if (!userLoc) {
+      formError.textContent = 'Still locating you — try again in a moment.';
+      formError.style.display = 'block';
+      return;
+    }
+
+    const fd = new FormData();
+    fd.append('lat', userLoc.lat);
+    fd.append('lng', userLoc.lng);
+    fd.append('weather_tag', selectedTag);
+    fd.append('note', document.getElementById('noteInput').value.trim());
+    const photoFile = document.getElementById('photoInput').files[0];
+    if (photoFile) fd.append('image', photoFile);
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Submitting…';
+
+    try {
+      const res = await fetch('/api/reports', { method: 'POST', headers: authHeaders(), body: fd });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = 'login.html?next=report.html';
+        return;
+      }
+      if (!res.ok) {
+        let message = `Request failed (status ${res.status})`;
+        try {
+          const data = await res.json();
+          if (data && data.error) message = data.error;
+        } catch (_) { /* response wasn't JSON, keep default message */ }
+        throw new Error(message);
+      }
+      const created = await res.json();
+      location.href = `index.html?points=${created.points}&first=${created.is_first_report ? '1' : '0'}`;
+    } catch (err) {
+      formError.textContent = err.message || 'Something went wrong submitting your report. Try again.';
+      formError.style.display = 'block';
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+    }
+  });
+}
+</script>
+</body>
+</html>

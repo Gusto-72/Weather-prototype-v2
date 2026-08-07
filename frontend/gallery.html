@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>My gallery — Squallcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <a href="index.html" class="brand"><h1>Squallcast</h1></a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="leaderboard.html">🏆 Leaderboard</a>
+      </nav>
+      <button type="button" class="header-btn" id="authToggle">Log in</button>
+    </div>
+  </header>
+
+  <div class="page-body">
+    <h2 class="page-title">My gallery</h2>
+    <div id="galleryGrid" class="gallery-grid">Loading…</div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+if (initAuthNav(true)) {
+  const galleryGrid = document.getElementById('galleryGrid');
+
+  (async function loadGallery() {
+    try {
+      const res = await fetch('/api/me/reports', { headers: authHeaders() });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = 'login.html?next=gallery.html';
+        return;
+      }
+      const rows = await res.json();
+      if (rows.length === 0) {
+        galleryGrid.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">No photos yet — report the weather with a photo to start your gallery</i>';
+        return;
+      }
+      galleryGrid.innerHTML = rows.map(r => {
+        const meta = tagMeta(r.weather_tag);
+        return `
+          <a class="gallery-card" href="photo.html?id=${r.id}">
+            <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
+            <div class="gallery-card-body">
+              <div class="gallery-tag">${meta.label}</div>
+              <div class="gallery-meta">${timeAgo(r.created_at)} · ${r.points} pts · ♡ ${r.likes}</div>
+            </div>
+          </a>
+        `;
+      }).join('');
+    } catch (err) {
+      galleryGrid.textContent = 'Could not load your gallery.';
+    }
+  })();
+}
+</script>
+</body>
+</html>
