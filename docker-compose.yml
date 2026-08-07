@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: weatherapp
+      POSTGRES_PASSWORD: weatherapp
+      POSTGRES_DB: weatherapp
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weatherapp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://weatherapp:weatherapp@db:5432/weatherapp
+      PORT: 3000
+      # Used to sign login sessions (JWTs) — change this to a long random
+      # string before letting real testers create accounts.
+      JWT_SECRET: change-me-to-a-long-random-string
+    ports:
+      - "80:3000"
+    volumes:
+      - ./uploads:/app/uploads
+
+volumes:
+  db_data:

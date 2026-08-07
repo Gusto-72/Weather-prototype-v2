@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Squallcast — live weather from people, not just satellites</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cloudline: #F1F6FA;
+    --squall: #142B45;
+    --mist: #5D7A94;
+    --horizon: #2E6F9E;
+    --ember: #E8975A;
+    --storm-violet: #6B5B95;
+    --card-bg: #FFFFFF;
+    --border: #DCE6EE;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: 'Inter', sans-serif;
+    background: var(--cloudline);
+    color: var(--squall);
+  }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  header {
+    position: relative;
+    padding: 14px 20px 12px;
+    background: var(--squall);
+    color: white;
+    z-index: 10;
+    overflow: hidden;
+  }
+  header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(120deg, #142B45 0%, #2E6F9E 55%, #6B5B95 100%);
+    opacity: 0.9;
+  }
+  header .header-inner { position: relative; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  header h1 {
+    font-family: 'Fraunces', serif;
+    font-weight: 600;
+    font-size: 1.5rem;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+  header p {
+    margin: 0;
+    font-size: 0.8rem;
+    color: rgba(255,255,255,0.78);
+    font-family: 'IBM Plex Mono', monospace;
+  }
+  .leaderboard-toggle {
+    position: relative;
+    margin-left: auto;
+    background: rgba(255,255,255,0.14);
+    border: 1px solid rgba(255,255,255,0.3);
+    color: white;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 0.78rem;
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .leaderboard-toggle:hover { background: rgba(255,255,255,0.22); }
+
+  .leaderboard-list { display: flex; flex-direction: column; gap: 8px; }
+  .leaderboard-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #FBFDFE;
+  }
+  .leaderboard-rank {
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 600;
+    color: var(--mist);
+    width: 22px;
+  }
+  .leaderboard-name { flex: 1; font-weight: 600; font-size: 0.9rem; }
+  .leaderboard-meta { font-size: 0.72rem; color: var(--mist); font-family: 'IBM Plex Mono', monospace; }
+  .leaderboard-points {
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 700;
+    color: var(--horizon);
+    font-size: 0.9rem;
+  }
+  .points-toast {
+    position: fixed;
+    top: 16px; left: 50%;
+    transform: translateX(-50%) translateY(-20px);
+    background: var(--squall);
+    color: white;
+    padding: 10px 18px;
+    border-radius: 999px;
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    font-size: 0.88rem;
+    box-shadow: 0 8px 20px rgba(20,43,69,0.3);
+    z-index: 1000;
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+  }
+  .points-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #map { flex: 1; z-index: 1; }
+
+  .fab {
+    position: fixed;
+    right: 18px;
+    bottom: 22px;
+    z-index: 500;
+    background: var(--ember);
+    color: white;
+    border: none;
+    border-radius: 999px;
+    padding: 14px 20px;
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    font-size: 0.95rem;
+    box-shadow: 0 8px 20px rgba(20,43,69,0.25);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fab:hover { filter: brightness(1.05); }
+
+  .sheet-overlay {
+    position: fixed; inset: 0; background: rgba(20,43,69,0.35);
+    z-index: 1000; display: none; align-items: flex-end; justify-content: center;
+  }
+  .sheet-overlay.open { display: flex; }
+  .sheet {
+    background: var(--card-bg);
+    width: 100%; max-width: 460px;
+    max-height: 88vh;
+    overflow-y: auto;
+    border-radius: 20px 20px 0 0;
+    padding: 20px 20px 28px;
+    box-shadow: 0 -10px 30px rgba(0,0,0,0.2);
+  }
+  @media (min-width: 600px) {
+    .sheet-overlay { align-items: center; }
+    .sheet { border-radius: 20px; margin-bottom: 40px; }
+  }
+
+  .sheet h2 {
+    font-family: 'Fraunces', serif;
+    font-size: 1.2rem;
+    margin: 0 0 14px;
+  }
+  .sheet label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--mist);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin: 14px 0 6px;
+  }
+  .sheet input[type=text], .sheet input[type=password], .sheet textarea {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-family: 'Inter', sans-serif;
+    font-size: 0.92rem;
+    resize: vertical;
+    background: #FBFDFE;
+  }
+  .sheet textarea { min-height: 64px; }
+
+  .tag-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .tag-btn {
+    border: 1.5px solid var(--border);
+    background: #FBFDFE;
+    border-radius: 10px;
+    padding: 10px 6px;
+    font-size: 0.78rem;
+    font-family: 'Inter', sans-serif;
+    color: var(--squall);
+    cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .tag-btn.active {
+    border-color: var(--horizon);
+    background: rgba(46,111,158,0.08);
+    color: var(--horizon);
+    font-weight: 600;
+  }
+  .tag-btn svg { width: 22px; height: 22px; }
+
+  .file-row {
+    display: flex; align-items: center; gap: 10px;
+    border: 1.5px dashed var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin-top: 6px;
+    font-size: 0.85rem;
+    color: var(--mist);
+  }
+  .file-row input[type=file] { font-size: 0.8rem; }
+
+  .geo-status {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--mist);
+    margin-top: 4px;
+  }
+
+  .submit-btn {
+    margin-top: 18px;
+    width: 100%;
+    background: var(--squall);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 13px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+  .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .cancel-link {
+    display: block;
+    text-align: center;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    color: var(--mist);
+    cursor: pointer;
+    background: none; border: none;
+  }
+  .form-error {
+    color: #B4432E;
+    font-size: 0.8rem;
+    margin-top: 8px;
+    display: none;
+  }
+
+  /* Popup contents */
+  .leaflet-popup-content-wrapper { border-radius: var(--radius); }
+  .popup-card { width: 240px; font-family: 'Inter', sans-serif; }
+  .popup-card img { width: 100%; border-radius: 8px; display: block; margin-bottom: 8px; max-height: 160px; object-fit: cover; }
+  .popup-tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--horizon);
+    background: rgba(46,111,158,0.1);
+    padding: 3px 8px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .popup-card .note { font-size: 0.86rem; margin: 4px 0 8px; line-height: 1.35; }
+  .popup-meta { font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; color: var(--mist); margin-bottom: 8px; }
+  .popup-actions { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .like-btn {
+    border: 1px solid var(--border);
+    background: #FBFDFE;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    color: var(--ember);
+    font-weight: 600;
+  }
+  .comment-list { max-height: 110px; overflow-y: auto; margin-bottom: 8px; }
+  .comment-item { font-size: 0.78rem; margin-bottom: 6px; line-height: 1.3; }
+  .comment-item b { color: var(--squall); }
+  .comment-form { display: flex; gap: 6px; }
+  .comment-form input {
+    flex: 1;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 0.78rem;
+  }
+  .comment-form button {
+    border: none;
+    background: var(--horizon);
+    color: white;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  .gallery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .gallery-card {
+    display: block; width: 100%;
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    background: #FBFDFE; cursor: pointer; text-align: left; padding: 0;
+    font: inherit; color: inherit;
+  }
+  .gallery-card img { width: 100%; height: 110px; object-fit: cover; display: block; }
+  .gallery-card-body { padding: 8px 10px; }
+  .gallery-tag {
+    font-size: 0.68rem; font-weight: 600; color: var(--horizon);
+    text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .gallery-meta { font-size: 0.68rem; color: var(--mist); font-family: 'IBM Plex Mono', monospace; margin-top: 4px; }
+  .posting-as { font-size: 0.8rem; color: var(--mist); margin: -6px 0 4px; }
+
+  /* Full-screen gallery tab + photo detail */
+  .gallery-screen, .gallery-detail {
+    position: fixed; inset: 0;
+    background: var(--cloudline);
+    display: none;
+    flex-direction: column;
+  }
+  .gallery-screen { z-index: 900; }
+  .gallery-detail { z-index: 910; }
+  .gallery-screen.open, .gallery-detail.open { display: flex; }
+  .gallery-topbar, .gallery-detail-topbar {
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 14px 16px;
+    background: var(--squall);
+    color: white;
+  }
+  .gallery-home-btn {
+    background: rgba(255,255,255,0.14);
+    border: 1px solid rgba(255,255,255,0.3);
+    color: white;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 0.82rem;
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .gallery-home-btn:hover { background: rgba(255,255,255,0.22); }
+  .gallery-body { flex: 1; overflow-y: auto; padding: 16px; }
+  .gallery-detail-body {
+    flex: 1; overflow-y: auto; padding: 20px;
+    max-width: 480px; width: 100%; margin: 0 auto;
+    font-family: 'Inter', sans-serif;
+  }
+  .detail-img { width: 100%; max-height: 55vh; object-fit: cover; border-radius: 12px; display: block; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <h1>Squallcast</h1>
+      <p id="reportCount">— loading reports —</p>
+      <button type="button" class="leaderboard-toggle" id="leaderboardToggle">🏆 Leaderboard</button>
+      <button type="button" class="leaderboard-toggle" id="galleryToggle" style="display:none;">🖼️ My gallery</button>
+      <button type="button" class="leaderboard-toggle" id="authToggle">Log in</button>
+    </div>
+  </header>
+  <div id="map"></div>
+</div>
+
+<div class="sheet-overlay" id="leaderboardOverlay">
+  <div class="sheet">
+    <h2>Top reporters</h2>
+    <div id="leaderboardList" class="leaderboard-list">Loading…</div>
+    <button type="button" class="cancel-link" id="leaderboardCloseBtn">Close</button>
+  </div>
+</div>
+
+<div class="sheet-overlay" id="authOverlay">
+  <div class="sheet">
+    <h2 id="authTitle">Log in</h2>
+    <form id="authForm">
+      <label>Username</label>
+      <input type="text" id="authUsername" required maxlength="40" autocomplete="username" />
+      <label>Password</label>
+      <input type="password" id="authPassword" required minlength="6" autocomplete="current-password" />
+      <button type="submit" class="submit-btn" id="authSubmitBtn">Log in</button>
+      <div class="form-error" id="authError"></div>
+      <button type="button" class="cancel-link" id="authSwitchMode">Need an account? Sign up</button>
+      <button type="button" class="cancel-link" id="authCloseBtn">Close</button>
+    </form>
+  </div>
+</div>
+
+<div class="gallery-screen" id="galleryScreen">
+  <div class="gallery-topbar">
+    <button type="button" class="gallery-home-btn" id="galleryHomeBtn">← Home</button>
+    <button type="button" class="leaderboard-toggle" id="galleryAuthToggle">Log in</button>
+  </div>
+  <div class="gallery-body">
+    <div id="galleryGrid" class="gallery-grid">Loading…</div>
+  </div>
+</div>
+
+<div class="gallery-detail" id="galleryDetail">
+  <div class="gallery-detail-topbar">
+    <button type="button" class="gallery-home-btn" id="galleryDetailBackBtn">← Gallery</button>
+  </div>
+  <div id="galleryDetailBody" class="gallery-detail-body">Loading…</div>
+</div>
+
+<button class="fab" id="openFormBtn">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+  Report weather
+</button>
+
+<div class="sheet-overlay" id="sheetOverlay">
+  <div class="sheet">
+    <h2>What's it doing outside?</h2>
+    <div class="posting-as" id="postingAsStatus"></div>
+    <form id="reportForm">
+      <label>Condition</label>
+      <div class="tag-grid" id="tagGrid"></div>
+
+      <label>Photo</label>
+      <div class="file-row">
+        <input type="file" id="photoInput" accept="image/*" capture="environment" />
+      </div>
+
+      <label>Note</label>
+      <textarea id="noteInput" placeholder="e.g. Heavy hail just started downtown, temp dropped fast"></textarea>
+
+      <div class="geo-status" id="geoStatus">Locating you…</div>
+
+      <button type="submit" class="submit-btn" id="submitBtn" disabled>Locating…</button>
+      <div class="form-error" id="formError"></div>
+      <button type="button" class="cancel-link" id="cancelBtn">Cancel</button>
+    </form>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const TAGS = [
+  { key: 'sun',    label: 'Clear/sun', color: '#E8975A', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>' },
+  { key: 'cloud',  label: 'Cloudy', color: '#5D7A94', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 18H6a4 4 0 1 1 .6-7.96A5 5 0 0 1 17 12a3.5 3.5 0 0 1 0 6Z"/></svg>' },
+  { key: 'rain',   label: 'Rain', color: '#2E6F9E', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 15H6a4 4 0 1 1 .6-7.96A5 5 0 0 1 17 9a3.5 3.5 0 0 1 0 6Z"/><path d="M8 19l-1 2M12 19l-1 2M16 19l-1 2"/></svg>' },
+  { key: 'storm',  label: 'Storm', color: '#6B5B95', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 13H6a4 4 0 1 1 .6-7.96A5 5 0 0 1 17 7a3.5 3.5 0 0 1 0 6Z"/><path d="M13 13l-3 5h3l-2 4"/></svg>' },
+  { key: 'snow',   label: 'Snow', color: '#7FA8C9', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M4.5 6.5l15 11M19.5 6.5l-15 11"/></svg>' },
+  { key: 'fog',    label: 'Fog', color: '#95A9B8', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h16M2 12h20M4 16h16"/></svg>' },
+];
+
+let selectedTag = null;
+let userLoc = null;
+
+const tagGrid = document.getElementById('tagGrid');
+TAGS.forEach(t => {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'tag-btn';
+  btn.dataset.key = t.key;
+  btn.innerHTML = t.icon + '<span>' + t.label + '</span>';
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tag-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedTag = t.key;
+  });
+  tagGrid.appendChild(btn);
+});
+
+function tagMeta(key) {
+  return TAGS.find(t => t.key === key) || TAGS[1];
+}
+
+// --- Map setup ---
+const map = L.map('map', { zoomControl: true }).setView([46.0569, 14.5058], 12); // Ljubljana default
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+const markersLayer = L.layerGroup().addTo(map);
+
+function makeIcon(tagKey) {
+  const meta = tagMeta(tagKey);
+  return L.divIcon({
+    className: '',
+    html: `<div style="background:${meta.color};width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,0.3);border:2px solid white;">
+             <div style="transform:rotate(45deg);width:16px;height:16px;color:white;">${meta.icon}</div>
+           </div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 30],
+    popupAnchor: [0, -28]
+  });
+}
+
+function timeAgo(dateStr) {
+  const diff = (Date.now() - new Date(dateStr).getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+  if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+  return Math.floor(diff / 86400) + 'd ago';
+}
+
+async function loadReports() {
+  const res = await fetch('/api/reports');
+  const reports = await res.json();
+  document.getElementById('reportCount').textContent =
+    reports.length === 0 ? 'No reports yet — be the first' : `${reports.length} live report${reports.length === 1 ? '' : 's'}`;
+  markersLayer.clearLayers();
+  reports.forEach(r => {
+    const marker = L.marker([r.lat, r.lng], { icon: makeIcon(r.weather_tag) });
+    marker.bindPopup(() => buildPopupHtml(r), { maxWidth: 260 });
+    marker.on('popupopen', (e) => wireInteractions(e.popup.getElement(), r.id));
+    markersLayer.addLayer(marker);
+  });
+}
+
+function buildPopupHtml(r) {
+  const meta = tagMeta(r.weather_tag);
+  const img = r.image_filename ? `<img src="/uploads/${r.image_filename}" alt="${meta.label}" />` : '';
+  return `
+    <div class="popup-card" data-report-id="${r.id}">
+      ${img}
+      <span class="popup-tag">${meta.label}</span>
+      <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
+      <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)}</div>
+      <div class="popup-actions">
+        <button class="like-btn" data-action="like">♡ <span class="like-count">${r.likes}</span></button>
+      </div>
+      <div class="comment-list" data-comments>Loading comments…</div>
+      <form class="comment-form" data-comment-form>
+        <input type="text" placeholder="Add a comment" required maxlength="240" />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  `;
+}
+
+function buildDetailHtml(r) {
+  const meta = tagMeta(r.weather_tag);
+  const img = r.image_filename ? `<img src="/uploads/${r.image_filename}" alt="${meta.label}" class="detail-img" />` : '';
+  return `
+    ${img}
+    <span class="popup-tag">${meta.label}</span>
+    <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
+    <div class="popup-meta">${timeAgo(r.created_at)} · ${r.points} pts</div>
+    <div class="popup-actions">
+      <button class="like-btn" data-action="like">♡ <span class="like-count">${r.likes}</span></button>
+    </div>
+    <div class="comment-list" data-comments>Loading comments…</div>
+    <form class="comment-form" data-comment-form>
+      <input type="text" placeholder="Add a comment" required maxlength="240" />
+      <button type="submit">Send</button>
+    </form>
+  `;
+}
+
+// Wires up like/comment behavior for a report's markup — used both inside a
+// Leaflet map popup and inside the full-screen gallery photo detail view,
+// since both render the same like-btn/comment-form structure.
+async function wireInteractions(container, reportId) {
+  if (!container) return;
+
+  const likeBtn = container.querySelector('[data-action="like"]');
+  likeBtn.addEventListener('click', async () => {
+    const res = await fetch(`/api/reports/${reportId}/like`, { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json();
+      likeBtn.querySelector('.like-count').textContent = data.likes;
+    }
+  });
+
+  const commentsBox = container.querySelector('[data-comments]');
+  async function refreshComments() {
+    const res = await fetch(`/api/reports/${reportId}`);
+    const data = await res.json();
+    if (data.comments.length === 0) {
+      commentsBox.innerHTML = '<i style="color:var(--mist);font-size:0.78rem;">No comments yet</i>';
+    } else {
+      commentsBox.innerHTML = data.comments.map(c =>
+        `<div class="comment-item"><b>${escapeHtml(c.author_name)}:</b> ${escapeHtml(c.text)}</div>`
+      ).join('');
+    }
+  }
+  refreshComments();
+
+  const form = container.querySelector('[data-comment-form]');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const text = input.value.trim();
+    if (!text) return;
+    const loggedInUser = getStoredUser();
+    const authorName = (loggedInUser && loggedInUser.username) || localStorage.getItem('squallcast_name') || 'Anonymous';
+    const res = await fetch(`/api/reports/${reportId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, author_name: authorName })
+    });
+    if (res.ok) {
+      input.value = '';
+      refreshComments();
+    }
+  });
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// --- Leaderboard ---
+const leaderboardOverlay = document.getElementById('leaderboardOverlay');
+const leaderboardToggle = document.getElementById('leaderboardToggle');
+const leaderboardCloseBtn = document.getElementById('leaderboardCloseBtn');
+const leaderboardList = document.getElementById('leaderboardList');
+
+async function loadLeaderboard() {
+  leaderboardList.textContent = 'Loading…';
+  try {
+    const res = await fetch('/api/leaderboard');
+    const rows = await res.json();
+    if (rows.length === 0) {
+      leaderboardList.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">No reports yet — submit one to take the top spot</i>';
+      return;
+    }
+    leaderboardList.innerHTML = rows.map((r, i) => `
+      <div class="leaderboard-row">
+        <div class="leaderboard-rank">#${i + 1}</div>
+        <div>
+          <div class="leaderboard-name">${escapeHtml(r.reporter_name)}</div>
+          <div class="leaderboard-meta">${r.report_count} report${r.report_count === 1 ? '' : 's'} · ${r.first_report_count} first-to-report</div>
+        </div>
+        <div class="leaderboard-points">${r.total_points} pts</div>
+      </div>
+    `).join('');
+  } catch (err) {
+    leaderboardList.textContent = 'Could not load leaderboard.';
+  }
+}
+
+leaderboardToggle.addEventListener('click', () => {
+  leaderboardOverlay.classList.add('open');
+  loadLeaderboard();
+});
+leaderboardCloseBtn.addEventListener('click', () => leaderboardOverlay.classList.remove('open'));
+leaderboardOverlay.addEventListener('click', (e) => { if (e.target === leaderboardOverlay) leaderboardOverlay.classList.remove('open'); });
+
+let toastTimer = null;
+function showPointsToast(message) {
+  let toast = document.getElementById('pointsToast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'pointsToast';
+    toast.className = 'points-toast';
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message;
+  clearTimeout(toastTimer);
+  requestAnimationFrame(() => toast.classList.add('show'));
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+}
+
+// --- Auth ---
+function getToken() { return localStorage.getItem('squallcast_token'); }
+function getStoredUser() {
+  try { return JSON.parse(localStorage.getItem('squallcast_user') || 'null'); }
+  catch (_) { return null; }
+}
+function setAuth(token, user) {
+  localStorage.setItem('squallcast_token', token);
+  localStorage.setItem('squallcast_user', JSON.stringify(user));
+  updateAuthUI();
+}
+function clearAuth() {
+  localStorage.removeItem('squallcast_token');
+  localStorage.removeItem('squallcast_user');
+  updateAuthUI();
+}
+function authHeaders() {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+const authToggle = document.getElementById('authToggle');
+const galleryAuthToggle = document.getElementById('galleryAuthToggle');
+const authToggleButtons = [authToggle, galleryAuthToggle];
+const galleryToggle = document.getElementById('galleryToggle');
+
+function updateAuthUI() {
+  const user = getStoredUser();
+  authToggleButtons.forEach(btn => { btn.textContent = user ? `Log out (${user.username})` : 'Log in'; });
+  galleryToggle.style.display = user ? '' : 'none';
+}
+updateAuthUI();
+
+// Confirms a stored token still verifies with the server (it may have
+// expired since the last visit) rather than trusting localStorage blindly.
+(async function verifySession() {
+  if (!getToken()) return;
+  try {
+    const res = await fetch('/api/me', { headers: authHeaders() });
+    if (!res.ok) clearAuth();
+  } catch (_) { /* offline — leave stored session as-is */ }
+})();
+
+const authOverlay = document.getElementById('authOverlay');
+const authForm = document.getElementById('authForm');
+const authTitle = document.getElementById('authTitle');
+const authUsername = document.getElementById('authUsername');
+const authPassword = document.getElementById('authPassword');
+const authSubmitBtn = document.getElementById('authSubmitBtn');
+const authError = document.getElementById('authError');
+const authSwitchMode = document.getElementById('authSwitchMode');
+const authCloseBtn = document.getElementById('authCloseBtn');
+
+let authMode = 'login';
+let pendingOpenReportForm = false;
+
+function openAuthSheet(mode) {
+  authMode = mode;
+  authTitle.textContent = mode === 'login' ? 'Log in' : 'Sign up';
+  authSubmitBtn.textContent = mode === 'login' ? 'Log in' : 'Create account';
+  authSwitchMode.textContent = mode === 'login' ? 'Need an account? Sign up' : 'Have an account? Log in';
+  authError.style.display = 'none';
+  authForm.reset();
+  authOverlay.classList.add('open');
+}
+
+authToggleButtons.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (getStoredUser()) clearAuth();
+    else openAuthSheet('login');
+  });
+});
+authSwitchMode.addEventListener('click', () => openAuthSheet(authMode === 'login' ? 'signup' : 'login'));
+authCloseBtn.addEventListener('click', () => { pendingOpenReportForm = false; authOverlay.classList.remove('open'); });
+authOverlay.addEventListener('click', (e) => {
+  if (e.target === authOverlay) { pendingOpenReportForm = false; authOverlay.classList.remove('open'); }
+});
+
+authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  authError.style.display = 'none';
+  authSubmitBtn.disabled = true;
+  try {
+    const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: authUsername.value.trim(), password: authPassword.value })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Something went wrong');
+    setAuth(data.token, data.user);
+    authOverlay.classList.remove('open');
+    if (pendingOpenReportForm) openReportSheet();
+  } catch (err) {
+    authError.textContent = err.message;
+    authError.style.display = 'block';
+  } finally {
+    authSubmitBtn.disabled = false;
+  }
+});
+
+// --- Gallery (this user's own uploaded photos only) ---
+const galleryScreen = document.getElementById('galleryScreen');
+const galleryHomeBtn = document.getElementById('galleryHomeBtn');
+const galleryGrid = document.getElementById('galleryGrid');
+const galleryDetail = document.getElementById('galleryDetail');
+const galleryDetailBackBtn = document.getElementById('galleryDetailBackBtn');
+const galleryDetailBody = document.getElementById('galleryDetailBody');
+
+async function loadGallery() {
+  galleryGrid.textContent = 'Loading…';
+  try {
+    const res = await fetch('/api/me/reports', { headers: authHeaders() });
+    if (res.status === 401) {
+      clearAuth();
+      galleryScreen.classList.remove('open');
+      openAuthSheet('login');
+      return;
+    }
+    const rows = await res.json();
+    if (rows.length === 0) {
+      galleryGrid.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">No photos yet — report the weather with a photo to start your gallery</i>';
+      return;
+    }
+    galleryGrid.innerHTML = rows.map(r => {
+      const meta = tagMeta(r.weather_tag);
+      return `
+        <button type="button" class="gallery-card" data-report-id="${r.id}">
+          <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
+          <div class="gallery-card-body">
+            <div class="gallery-tag">${meta.label}</div>
+            <div class="gallery-meta">${timeAgo(r.created_at)} · ${r.points} pts · ♡ ${r.likes}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+    galleryGrid.querySelectorAll('.gallery-card').forEach(card => {
+      card.addEventListener('click', () => openGalleryDetail(Number(card.dataset.reportId)));
+    });
+  } catch (err) {
+    galleryGrid.textContent = 'Could not load your gallery.';
+  }
+}
+
+async function openGalleryDetail(reportId) {
+  galleryDetailBody.textContent = 'Loading…';
+  galleryDetail.classList.add('open');
+  try {
+    const res = await fetch(`/api/reports/${reportId}`);
+    if (!res.ok) throw new Error('Not found');
+    const report = await res.json();
+    galleryDetailBody.innerHTML = buildDetailHtml(report);
+    wireInteractions(galleryDetailBody, reportId);
+  } catch (err) {
+    galleryDetailBody.textContent = 'Could not load this photo.';
+  }
+}
+
+galleryToggle.addEventListener('click', () => {
+  galleryScreen.classList.add('open');
+  loadGallery();
+});
+galleryHomeBtn.addEventListener('click', () => {
+  galleryDetail.classList.remove('open');
+  galleryScreen.classList.remove('open');
+});
+galleryDetailBackBtn.addEventListener('click', () => galleryDetail.classList.remove('open'));
+
+// --- Report submission sheet ---
+const sheetOverlay = document.getElementById('sheetOverlay');
+const openFormBtn = document.getElementById('openFormBtn');
+const cancelBtn = document.getElementById('cancelBtn');
+const submitBtn = document.getElementById('submitBtn');
+const geoStatus = document.getElementById('geoStatus');
+const postingAsStatus = document.getElementById('postingAsStatus');
+const formError = document.getElementById('formError');
+
+function locate() {
+  if (!navigator.geolocation) {
+    geoStatus.textContent = 'Geolocation not supported — using map center instead.';
+    userLoc = map.getCenter();
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Submit report';
+    return;
+  }
+  geoStatus.textContent = 'Locating you…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      userLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      geoStatus.textContent = `Location locked: ${userLoc.lat.toFixed(4)}, ${userLoc.lng.toFixed(4)}`;
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+    },
+    (err) => {
+      geoStatus.textContent = 'Could not get GPS location — using map center instead.';
+      userLoc = map.getCenter();
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+}
+
+function openReportSheet() {
+  pendingOpenReportForm = false;
+  postingAsStatus.textContent = `Posting as ${getStoredUser().username}`;
+  sheetOverlay.classList.add('open');
+  formError.style.display = 'none';
+  locate();
+}
+
+openFormBtn.addEventListener('click', () => {
+  if (!getStoredUser()) {
+    pendingOpenReportForm = true;
+    openAuthSheet('login');
+    return;
+  }
+  openReportSheet();
+});
+cancelBtn.addEventListener('click', () => sheetOverlay.classList.remove('open'));
+sheetOverlay.addEventListener('click', (e) => { if (e.target === sheetOverlay) sheetOverlay.classList.remove('open'); });
+
+document.getElementById('reportForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  formError.style.display = 'none';
+
+  if (!selectedTag) {
+    formError.textContent = 'Pick a condition first.';
+    formError.style.display = 'block';
+    return;
+  }
+  if (!userLoc) {
+    formError.textContent = 'Still locating you — try again in a moment.';
+    formError.style.display = 'block';
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append('lat', userLoc.lat);
+  fd.append('lng', userLoc.lng);
+  fd.append('weather_tag', selectedTag);
+  fd.append('note', document.getElementById('noteInput').value.trim());
+  const photoFile = document.getElementById('photoInput').files[0];
+  if (photoFile) fd.append('image', photoFile);
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Submitting…';
+
+  try {
+    const res = await fetch('/api/reports', { method: 'POST', headers: authHeaders(), body: fd });
+    if (res.status === 401) {
+      clearAuth();
+      throw new Error('Your session expired — log in again and resubmit.');
+    }
+    if (!res.ok) {
+      let message = `Request failed (status ${res.status})`;
+      try {
+        const data = await res.json();
+        if (data && data.error) message = data.error;
+      } catch (_) { /* response wasn't JSON, keep default message */ }
+      throw new Error(message);
+    }
+    const created = await res.clone().json();
+    sheetOverlay.classList.remove('open');
+    document.getElementById('reportForm').reset();
+    selectedTag = null;
+    document.querySelectorAll('.tag-btn').forEach(b => b.classList.remove('active'));
+    showPointsToast(
+      created.is_first_report
+        ? `🥇 First to report! +${created.points} points`
+        : `+${created.points} points`
+    );
+    await loadReports();
+    if (galleryScreen.classList.contains('open')) loadGallery();
+  } catch (err) {
+    formError.textContent = err.message || 'Something went wrong submitting your report. Try again.';
+    formError.style.display = 'block';
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Submit report';
+  }
+});
+
+// Center map on user at first load if possible
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(
+    (pos) => map.setView([pos.coords.latitude, pos.coords.longitude], 13),
+    () => {}
+  );
+}
+
+loadReports();
+setInterval(() => {
+  loadReports();
+  if (leaderboardOverlay.classList.contains('open')) loadLeaderboard();
+}, 20000); // light polling so 2-3 testers see each other's reports
+</script>
+</body>
+</html>
