@@ -85,7 +85,7 @@ function buildDetailHtml(r) {
     <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
     <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)} · ${r.points} pts</div>
     <div class="popup-actions">
-      <button class="like-btn" data-action="like">♡ <span class="like-count">${r.likes}</span></button>
+      <button class="like-btn" data-action="like"><span class="like-icon">♡</span> <span class="like-count">${r.likes}</span></button>
     </div>
     <div class="comment-list" data-comments>Loading comments…</div>
     <form class="comment-form" data-comment-form>
@@ -99,11 +99,34 @@ async function wireInteractions(container, reportId) {
   if (!container) return;
 
   const likeBtn = container.querySelector('[data-action="like"]');
+  function setLikedState(liked) {
+    likeBtn.disabled = !!liked;
+    likeBtn.classList.toggle('liked', !!liked);
+    likeBtn.querySelector('.like-icon').textContent = liked ? '♥' : '♡';
+  }
+
   likeBtn.addEventListener('click', async () => {
-    const res = await fetch(`/api/reports/${reportId}/like`, { method: 'POST' });
-    if (res.ok) {
-      const data = await res.json();
-      likeBtn.querySelector('.like-count').textContent = data.likes;
+    if (!getStoredUser()) {
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
+    likeBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/reports/${reportId}/like`, { method: 'POST', headers: authHeaders() });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        likeBtn.querySelector('.like-count').textContent = data.likes;
+        setLikedState(true);
+      } else {
+        likeBtn.disabled = false;
+      }
+    } catch (err) {
+      likeBtn.disabled = false;
     }
   });
 
@@ -111,6 +134,7 @@ async function wireInteractions(container, reportId) {
   async function refreshComments() {
     const res = await fetch(`/api/reports/${reportId}`);
     const data = await res.json();
+    setLikedState(data.liked_by_me);
     if (data.comments.length === 0) {
       commentsBox.innerHTML = '<i style="color:var(--mist);font-size:0.78rem;">No comments yet</i>';
     } else {

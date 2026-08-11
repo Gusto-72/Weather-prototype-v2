@@ -31,6 +31,15 @@ async function ensureSchema() {
     )
   `);
   await pool.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS likes (
+      id SERIAL PRIMARY KEY,
+      report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (report_id, user_id)
+    )
+  `);
 }
 
 function requireAuth(req, res, next) {
@@ -43,6 +52,22 @@ function requireAuth(req, res, next) {
   } catch (err) {
     return res.status(401).json({ error: 'Session expired — log in again' });
   }
+}
+
+// Doesn't reject unauthenticated requests, but attaches req.user when a
+// valid token is present — lets public GET endpoints report per-viewer
+// state (e.g. "did I already like this") without requiring login to look.
+function optionalAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (token) {
+    try {
+      req.user = jwt.verify(token, JWT_SECRET || 'dev-secret-change-me');
+    } catch (err) {
+      // invalid/expired token on an optional route — treat as anonymous
+    }
+  }
+  next();
 }
 
 const storage = multer.diskStorage({
@@ -197,7 +222,7 @@ app.get('/api/leaderboard', async (req, res) => {
   }
 });
 
-app.get('/api/reports/:id', async (req, res) => {
+app.get('/api/reports/:id', optionalAuth, async (req, res) => {
   try {
     const reportId = Number(req.params.id);
     const reportResult = await pool.query('SELECT * FROM reports WHERE id = $1', [reportId]);
@@ -207,7 +232,17 @@ app.get('/api/reports/:id', async (req, res) => {
       'SELECT id, author_name, text, created_at FROM comments WHERE report_id = $1 ORDER BY created_at ASC',
       [reportId]
     );
-    res.json({ ...reportResult.rows[0], comments: commentsResult.rows });
+
+    let likedByMe = false;
+    if (req.user) {
+      const likeCheck = await pool.query(
+        'SELECT 1 FROM likes WHERE report_id = $1 AND user_id = $2',
+        [reportId, req.user.id]
+      );
+      likedByMe = likeCheck.rows.length > 0;
+    }
+
+    res.json({ ...reportResult.rows[0], comments: commentsResult.rows, liked_by_me: likedByMe });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load report' });
@@ -263,17 +298,38 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
   }
 });
 
-app.post('/api/reports/:id/like', async (req, res) => {
+app.post('/api/reports/:id/like', requireAuth, async (req, res) => {
+  const client = await pool.connect();
   try {
-    const { rows } = await pool.query(
-      'UPDATE reports SET likes = likes + 1 WHERE id = $1 RETURNING likes',
-      [Number(req.params.id)]
+    const reportId = Number(req.params.id);
+
+    await client.query('BEGIN');
+    // ON CONFLICT DO NOTHING (backed by the UNIQUE(report_id, user_id)
+    // constraint) is what actually enforces "once per user" — a second
+    // attempt just inserts zero rows instead of erroring.
+    const insertResult = await client.query(
+      `INSERT INTO likes (report_id, user_id) VALUES ($1, $2)
+       ON CONFLICT (report_id, user_id) DO NOTHING`,
+      [reportId, req.user.id]
     );
-    if (rows.length === 0) return res.status(404).json({ error: 'Report not found' });
-    res.json(rows[0]);
+    const alreadyLiked = insertResult.rowCount === 0;
+
+    const { rows } = alreadyLiked
+      ? await client.query('SELECT likes FROM reports WHERE id = $1', [reportId])
+      : await client.query('UPDATE reports SET likes = likes + 1 WHERE id = $1 RETURNING likes', [reportId]);
+
+    if (rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    await client.query('COMMIT');
+    res.json({ likes: rows[0].likes, already_liked: alreadyLiked });
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error(err);
     res.status(500).json({ error: 'Failed to like report' });
+  } finally {
+    client.release();
   }
 });
 
