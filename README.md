@@ -13,13 +13,13 @@ reports as markers, like them, and leave comments.
 - `docker-compose.yml` — wires up Postgres and the backend together
 - `backend/init.sql` — database schema, runs automatically on first startup
 
-No AI analysis yet — on purpose, so you and your testers can validate the
-core loop (accounts + map + upload + likes/comments) before adding
-complexity.
-
 Accounts are simple username/password (bcrypt-hashed, JWT sessions) — no
 email, no password reset. Good enough for known testers; swap in something
 like Firebase/Supabase Auth before a public launch.
+
+Photos are checked against the selected condition using Claude's vision API
+before a report is allowed to post — see "AI photo verification" below for
+setup.
 
 ## Deploying on Ubuntu Server
 
@@ -42,11 +42,24 @@ scp -r weather-prototype your-user@your-server-ip:~/
 
 Or, if you push this to a private git repo, just `git clone` it on the server instead.
 
-### 3. Start it
+### 3. Set up secrets
 
-Before starting, set a real `JWT_SECRET` in `docker-compose.yml` (used to
-sign login sessions) — any long random string, e.g. generate one with
+Set a real `JWT_SECRET` in `docker-compose.yml` (used to sign login
+sessions) — any long random string, e.g. generate one with
 `openssl rand -hex 32`.
+
+For AI photo verification, create a file named `.env` next to
+`docker-compose.yml` (this file is gitignored — never commit a real API key)
+containing:
+
+```
+ANTHROPIC_API_KEY=sk-ant-your-key-here
+```
+
+Get a key from [console.anthropic.com](https://console.anthropic.com). Each
+photo upload costs a fraction of a cent to verify.
+
+### 4. Start it
 
 ```bash
 cd weather-prototype
@@ -61,7 +74,7 @@ docker compose ps        # check both containers are "healthy"/"running"
 docker compose logs -f backend   # watch logs if something looks off
 ```
 
-### 4. Open it
+### 5. Open it
 
 - On the server itself: `http://localhost`
 - From your testers' phones: `http://YOUR_SERVER_IP` (if on a VPS with a
@@ -88,7 +101,7 @@ Share the `https://xxxx.trycloudflare.com` URL it prints with your testers.
 This also works if you're self-hosting at home instead of on a VPS — no
 router port forwarding needed.
 
-### 5. Stopping / resetting
+### 6. Stopping / resetting
 
 ```bash
 docker compose down          # stop everything, keep data
@@ -104,7 +117,9 @@ compose down` unless you delete that folder yourself.
 2. Tap **Log in** to sign up (username + password) or log back in — the
    session is remembered on their phone after that
 3. Tap **Report weather**, pick a condition, optionally attach a photo and
-   note, submit — reports are posted under their logged-in username
+   note, submit — reports are posted under their logged-in username. If a
+   photo is attached, it's checked against the selected condition before the
+   report is allowed to post (takes a couple seconds)
 4. It appears as a pin on the map for everyone within ~20 seconds (the app
    polls the server periodically — no need to refresh manually)
 5. Tap any pin to like it or leave a comment
@@ -115,11 +130,22 @@ compose down` unless you delete that folder yourself.
 - Accounts are username/password only — no email verification or password
   reset, and the map itself stays open for anyone to browse without logging
   in (only posting a report and viewing "My gallery" require an account)
-- No AI condition detection — the "condition" tag is just self-selected
+- AI photo verification only checks whether the photo plausibly matches the
+  selected tag — it doesn't verify location, timestamp, or that the photo is
+  actually freshly taken (see "Natural next steps")
 - No fake-report protection beyond requiring login — fine for known
   testers, not for public release
 - Polling every 20s rather than real push updates — fine at this scale,
   would need WebSockets for a bigger rollout
+
+## AI photo verification
+
+Every photo upload is sent to Claude's vision API along with the selected
+weather condition; the report is rejected with an explanation if the photo
+doesn't plausibly match. This runs synchronously during submission (adds a
+couple seconds), costs a small fraction of a cent per photo, and requires
+`ANTHROPIC_API_KEY` to be set (see "Set up secrets" above) — without it,
+report submission will fail whenever a photo is attached.
 
 ## Natural next steps once this proves the core loop
 

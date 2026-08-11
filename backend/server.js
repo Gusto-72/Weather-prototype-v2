@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const Anthropic = require('@anthropic-ai/sdk');
 const { Pool } = require('pg');
 
 const PORT = process.env.PORT || 3000;
@@ -16,6 +17,74 @@ if (!JWT_SECRET) {
 }
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// Guarded so a missing/invalid ANTHROPIC_API_KEY only breaks photo
+// verification (handled per-request below), not the entire server at boot.
+let anthropic = null;
+try {
+  anthropic = new Anthropic(); // reads ANTHROPIC_API_KEY from env
+} catch (err) {
+  console.warn('Anthropic client not initialized (ANTHROPIC_API_KEY missing?) — photo verification will be unavailable:', err.message);
+}
+
+// Mirrors the TAGS list in frontend/common.js — used to phrase the
+// vision-verification prompt and the rejection message in plain English.
+const WEATHER_TAG_DESCRIPTIONS = {
+  sun: 'clear or sunny skies',
+  cloud: 'cloudy conditions',
+  rain: 'rain',
+  storm: 'a storm — heavy rain, lightning, or high winds',
+  snow: 'snow or snowy conditions',
+  fog: 'fog or low-visibility haze',
+};
+const SUPPORTED_VERIFY_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
+// Asks Claude to look at the uploaded photo and judge whether it plausibly
+// shows the reported weather condition. Returns { matches, reason }.
+async function verifyPhotoMatchesWeather(filePath, mimeType, weatherTag) {
+  if (!anthropic) throw new Error('Photo verification is not configured (missing ANTHROPIC_API_KEY)');
+
+  const description = WEATHER_TAG_DESCRIPTIONS[weatherTag];
+  if (!description) return { matches: true, reason: 'Unrecognized tag — skipped verification' };
+
+  const imageData = fs.readFileSync(filePath).toString('base64');
+  const response = await anthropic.messages.create({
+    model: 'claude-opus-5',
+    max_tokens: 256,
+    output_config: {
+      effort: 'low',
+      format: {
+        type: 'json_schema',
+        schema: {
+          type: 'object',
+          properties: {
+            matches: { type: 'boolean' },
+            reason: { type: 'string' },
+          },
+          required: ['matches', 'reason'],
+          additionalProperties: false,
+        },
+      },
+    },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: mimeType, data: imageData } },
+        {
+          type: 'text',
+          text: `Does this photo plausibly show ${description}? Judge only what is visible in the image itself. Keep "reason" to one short sentence.`,
+        },
+      ],
+    }],
+  });
+
+  if (response.stop_reason === 'refusal') {
+    throw new Error('Photo verification was declined');
+  }
+  const textBlock = response.content.find((b) => b.type === 'text');
+  if (!textBlock) throw new Error('Photo verification returned no result');
+  return JSON.parse(textBlock.text);
+}
 
 // Runs on every boot, not just first startup, so upgrading an existing
 // deployment (with data already in the `db_data` volume) still gets the new
@@ -250,17 +319,39 @@ app.get('/api/reports/:id', optionalAuth, async (req, res) => {
 });
 
 app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) => {
+  const { lat, lng, note, weather_tag } = req.body;
+  if (lat === undefined || lng === undefined) {
+    return res.status(400).json({ error: 'Location is required' });
+  }
+  const imageFilename = req.file ? req.file.filename : null;
+  const weatherTag = weather_tag || 'other';
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+
+  // Verify the photo actually shows the reported condition before it ever
+  // reaches the database — done outside the DB transaction since it's a
+  // multi-second external API call, not something that should hold a
+  // pooled connection open.
+  if (req.file && SUPPORTED_VERIFY_MIME_TYPES.includes(req.file.mimetype)) {
+    let verdict;
+    try {
+      verdict = await verifyPhotoMatchesWeather(req.file.path, req.file.mimetype, weatherTag);
+    } catch (err) {
+      console.error('Photo verification failed:', err);
+      fs.unlink(req.file.path, () => {});
+      return res.status(502).json({ error: 'Could not verify the photo right now — please try again' });
+    }
+    if (!verdict.matches) {
+      fs.unlink(req.file.path, () => {});
+      const description = WEATHER_TAG_DESCRIPTIONS[weatherTag] || weatherTag;
+      return res.status(400).json({
+        error: `This photo doesn't look like it shows ${description}. ${verdict.reason || ''}`.trim(),
+      });
+    }
+  }
+
   const client = await pool.connect();
   try {
-    const { lat, lng, note, weather_tag } = req.body;
-    if (lat === undefined || lng === undefined) {
-      return res.status(400).json({ error: 'Location is required' });
-    }
-    const imageFilename = req.file ? req.file.filename : null;
-    const weatherTag = weather_tag || 'other';
-    const latNum = Number(lat);
-    const lngNum = Number(lng);
-
     await client.query('BEGIN');
     // Locks out concurrent inserts with the same tag/area for the duration of
     // this transaction so two simultaneous submissions can't both win the
