@@ -272,6 +272,65 @@ app.get('/api/reports', async (req, res) => {
   }
 });
 
+// Groups by account when there is one (user_id), falling back to the typed
+// reporter_name for legacy reports predating accounts — otherwise every
+// old anonymous post would collide on a shared null user_id.
+function posterKey(r) {
+  return r.user_id !== null && r.user_id !== undefined ? `u${r.user_id}` : `n:${r.reporter_name}`;
+}
+
+// Random order, then a single pass that swaps any post sitting next to
+// another post from the same person with a later post from someone else.
+// With very few distinct posters (e.g. only 2 accounts, one much more
+// active than the other) a full run can become unavoidable — this just
+// does the best it can rather than forcing an artificial pattern.
+function declusterByPoster(rows) {
+  const shuffled = [...rows];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  for (let i = 1; i < shuffled.length; i++) {
+    if (posterKey(shuffled[i]) === posterKey(shuffled[i - 1])) {
+      let swapWith = -1;
+      for (let j = i + 1; j < shuffled.length; j++) {
+        if (posterKey(shuffled[j]) !== posterKey(shuffled[i - 1])) {
+          swapWith = j;
+          break;
+        }
+      }
+      if (swapWith !== -1) {
+        [shuffled[i], shuffled[swapWith]] = [shuffled[swapWith], shuffled[i]];
+      }
+    }
+  }
+  return shuffled;
+}
+
+// Public Pinterest-style feed of every user's photos, shuffled so the same
+// person's posts don't cluster together.
+app.get('/api/explore', optionalAuth, async (req, res) => {
+  try {
+    const params = [];
+    let where = 'WHERE image_filename IS NOT NULL';
+    if (req.user) {
+      // IS DISTINCT FROM (not !=) so legacy reports with no user_id still
+      // show up — a plain != would silently drop every NULL row too.
+      params.push(req.user.id);
+      where += ` AND user_id IS DISTINCT FROM $${params.length}`;
+    }
+    const { rows } = await pool.query(
+      `SELECT id, weather_tag, image_filename, reporter_name, user_id, likes, points, created_at
+       FROM reports ${where} ORDER BY created_at DESC LIMIT 300`,
+      params
+    );
+    res.json(declusterByPoster(rows));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load explore feed' });
+  }
+});
+
 app.get('/api/leaderboard', async (req, res) => {
   try {
     const { rows } = await pool.query(

@@ -333,3 +333,15 @@ header p {
   text-transform: uppercase; letter-spacing: 0.03em;
 }
 .gallery-meta { font-size: 0.68rem; color: var(--mist); font-family: 'IBM Plex Mono', monospace; margin-top: 4px; }
+
+/* Explore feed (explore.html) — true masonry via CSS columns, so photos
+   keep their natural aspect ratio instead of being cropped into a grid. */
+.explore-grid { column-count: 2; column-gap: 10px; }
+@media (min-width: 700px) { .explore-grid { column-count: 3; } }
+.explore-card {
+  display: block; width: 100%; break-inside: avoid; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+  background: #FBFDFE; text-decoration: none; color: inherit; font: inherit;
+}
+.explore-card img { width: 100%; display: block; }
+.explore-card-body { padding: 8px 10px; }
