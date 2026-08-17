@@ -271,6 +271,12 @@ header p {
   margin-bottom: 6px;
 }
 .note { font-size: 0.86rem; margin: 4px 0 8px; line-height: 1.35; }
+
+/* Click-for-conditions popup (index.html) — official data from Open-Meteo,
+   distinct from user report pins. */
+.weather-popup { width: 170px; font-family: 'Inter', sans-serif; }
+.weather-temp { font-family: 'Fraunces', serif; font-size: 1.6rem; font-weight: 600; margin: 2px 0; }
+.weather-meta { font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; color: var(--mist); }
 .popup-meta { font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; color: var(--mist); margin-bottom: 8px; }
 .popup-actions { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .view-full-link { margin-left: auto; font-size: 0.78rem; color: var(--horizon); font-weight: 600; text-decoration: none; }

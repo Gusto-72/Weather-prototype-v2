@@ -120,6 +120,49 @@ function buildPopupHtml(r) {
   `;
 }
 
+// --- Professional weather data (Open-Meteo — free, no API key) ---
+// Buckets WMO weather codes into our existing tag categories so the lookup
+// popup reuses the same icons/colors as user reports.
+function weatherCodeToTag(code) {
+  if (code === 0 || code === 1) return 'sun';
+  if (code === 2 || code === 3) return 'cloud';
+  if (code === 45 || code === 48) return 'fog';
+  if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return 'rain';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return 'snow';
+  if ([95, 96, 99].includes(code)) return 'storm';
+  return 'cloud';
+}
+
+async function loadWeatherPopup(popup, lat, lng) {
+  const container = popup.getElement();
+  const body = container && container.querySelector('.weather-body');
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,wind_speed_10m,precipitation,weather_code&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Weather lookup failed');
+    const data = await res.json();
+    const current = data.current;
+    const meta = tagMeta(weatherCodeToTag(current.weather_code));
+    if (body) {
+      body.innerHTML = `
+        <span class="popup-tag">${meta.label}</span>
+        <div class="weather-temp">${Math.round(current.temperature_2m)}°C</div>
+        <div class="weather-meta">Wind ${Math.round(current.wind_speed_10m)} km/h · Precip ${current.precipitation} mm</div>
+      `;
+    }
+  } catch (err) {
+    if (body) body.textContent = 'Could not load weather for this spot.';
+  }
+}
+
+map.on('click', (e) => {
+  const popup = L.popup({ maxWidth: 220 })
+    .setLatLng(e.latlng)
+    .setContent('<div class="weather-popup"><div class="weather-body">Loading current conditions…</div></div>')
+    .openOn(map);
+  loadWeatherPopup(popup, e.latlng.lat.toFixed(4), e.latlng.lng.toFixed(4));
+});
+
 // Center map on user at first load if possible
 if (navigator.geolocation) {
   navigator.geolocation.getCurrentPosition(
