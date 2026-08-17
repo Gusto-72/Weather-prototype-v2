@@ -48,7 +48,45 @@ function authHeaders() {
   const token = getToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
-// Wires the header's login/logout button on every page. If requireAuth is
+function avatarInnerHtml(user) {
+  if (user.avatar_filename) {
+    return `<img src="/uploads/${user.avatar_filename}" alt="${escapeHtml(user.username)}" class="avatar-img" />`;
+  }
+  const initial = (user.username || '?').charAt(0).toUpperCase();
+  return `<span class="avatar-initial">${escapeHtml(initial)}</span>`;
+}
+
+// Turns the plain #authToggle button into an avatar that opens a small
+// dropdown ("View profile" / "Log out") — built dynamically here rather
+// than in each page's own HTML, since every page shares the same
+// #authToggle placeholder.
+function renderAccountMenu(btn, user) {
+  btn.className = 'avatar-btn';
+  btn.innerHTML = avatarInnerHtml(user);
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    dropdown.classList.toggle('open');
+  };
+
+  let dropdown = document.getElementById('accountDropdown');
+  if (!dropdown) {
+    dropdown = document.createElement('div');
+    dropdown.id = 'accountDropdown';
+    dropdown.className = 'account-dropdown';
+    dropdown.innerHTML = `
+      <a href="/profile">View profile</a>
+      <button type="button" id="logoutMenuBtn">Log out</button>
+    `;
+    btn.insertAdjacentElement('afterend', dropdown);
+    document.addEventListener('click', () => dropdown.classList.remove('open'));
+    dropdown.querySelector('#logoutMenuBtn').addEventListener('click', () => {
+      clearAuth();
+      location.href = '/';
+    });
+  }
+}
+
+// Wires the header's login/account button on every page. If requireAuth is
 // true and nobody's logged in, redirects straight to /login (remembering
 // where to come back to) instead of rendering the page — call this first and
 // skip the rest of the page's own script when it returns false.
@@ -60,15 +98,13 @@ function initAuthNav(requireAuth) {
   }
   const btn = document.getElementById('authToggle');
   if (btn) {
-    btn.textContent = user ? `Log out (${user.username})` : 'Log in';
-    btn.addEventListener('click', () => {
-      if (getStoredUser()) {
-        clearAuth();
-        location.href = '/';
-      } else {
-        location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
-      }
-    });
+    if (user) {
+      renderAccountMenu(btn, user);
+    } else {
+      btn.className = 'header-btn';
+      btn.textContent = 'Log in';
+      btn.onclick = () => { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; };
+    }
   }
   return true;
 }

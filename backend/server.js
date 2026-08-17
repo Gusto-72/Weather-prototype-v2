@@ -100,6 +100,7 @@ async function ensureSchema() {
     )
   `);
   await pool.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_filename TEXT`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS likes (
       id SERIAL PRIMARY KEY,
@@ -211,8 +212,83 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-app.get('/api/me', requireAuth, (req, res) => {
-  res.json({ id: req.user.id, username: req.user.username });
+// Small, computed set of badges rather than a persisted achievements table —
+// each one is just a threshold on stats we already track, re-evaluated on
+// every request. Easy to extend once there's a real list to design against.
+function computeAchievements(stats) {
+  return [
+    { key: 'first_report', icon: '🌤️', label: 'First Report', description: 'Post your first weather report', achieved: stats.report_count >= 1 },
+    { key: 'first_to_scene', icon: '🥇', label: 'First to the Scene', description: 'Be first to report a weather event', achieved: stats.first_report_count >= 1 },
+    { key: 'storm_chaser', icon: '⛈️', label: 'Storm Chaser', description: 'Report a storm', achieved: stats.storm_count >= 1 },
+    { key: 'photographer', icon: '📸', label: 'Photographer', description: 'Upload 5 or more photos', achieved: stats.photo_count >= 5 },
+    { key: 'century_club', icon: '💯', label: 'Century Club', description: 'Earn 100 or more points', achieved: stats.total_points >= 100 },
+  ];
+}
+
+app.get('/api/me', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT id, username, avatar_filename FROM users WHERE id = $1', [req.user.id]);
+    if (rows.length === 0) return res.status(404).json({ error: 'User not found' });
+
+    const { rows: statRows } = await pool.query(
+      `SELECT
+         COUNT(*)::int AS report_count,
+         COALESCE(SUM(points), 0)::int AS total_points,
+         SUM(CASE WHEN is_first_report THEN 1 ELSE 0 END)::int AS first_report_count,
+         SUM(CASE WHEN image_filename IS NOT NULL THEN 1 ELSE 0 END)::int AS photo_count,
+         SUM(CASE WHEN weather_tag = 'storm' THEN 1 ELSE 0 END)::int AS storm_count
+       FROM reports WHERE user_id = $1`,
+      [req.user.id]
+    );
+    const stats = statRows[0];
+
+    res.json({ ...rows[0], stats, achievements: computeAchievements(stats) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load profile' });
+  }
+});
+
+app.patch('/api/me', requireAuth, async (req, res) => {
+  try {
+    const { username } = req.body;
+    if (!username || !username.trim()) {
+      return res.status(400).json({ error: 'Username is required' });
+    }
+    const cleanUsername = username.trim();
+    if (cleanUsername.length > 40) {
+      return res.status(400).json({ error: 'Username must be 40 characters or fewer' });
+    }
+    const { rows } = await pool.query(
+      'UPDATE users SET username = $1 WHERE id = $2 RETURNING id, username, avatar_filename',
+      [cleanUsername, req.user.id]
+    );
+    const user = rows[0];
+    // Re-sign the token — the old one still carries the pre-rename username,
+    // and requests (e.g. posting a report) trust the token's claims rather
+    // than re-reading the DB on every call.
+    const token = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET || 'dev-secret-change-me', { expiresIn: '30d' });
+    res.json({ token, user });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'That username is already taken' });
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
+app.post('/api/me/avatar', requireAuth, upload.single('avatar'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No image uploaded' });
+  try {
+    const { rows } = await pool.query('SELECT avatar_filename FROM users WHERE id = $1', [req.user.id]);
+    const oldFilename = rows[0] && rows[0].avatar_filename;
+    await pool.query('UPDATE users SET avatar_filename = $1 WHERE id = $2', [req.file.filename, req.user.id]);
+    if (oldFilename) fs.unlink(path.join(UPLOAD_DIR, oldFilename), () => {});
+    res.json({ avatar_filename: req.file.filename });
+  } catch (err) {
+    fs.unlink(req.file.path, () => {});
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update profile picture' });
+  }
 });
 
 app.get('/api/me/reports', requireAuth, async (req, res) => {

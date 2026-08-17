@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>My profile — Squallcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <a href="/" class="brand"><h1>Squallcast</h1></a>
+      <nav class="site-nav">
+        <a href="/">Home</a>
+        <a href="/explore">📌 Explore</a>
+        <a href="/leaderboard">🏆 Leaderboard</a>
+        <a href="/gallery">🖼️ My gallery</a>
+      </nav>
+      <button type="button" class="header-btn" id="authToggle">Log in</button>
+    </div>
+  </header>
+
+  <div class="page-body">
+    <div class="sheet">
+      <h2>My profile</h2>
+
+      <div class="profile-avatar-row">
+        <div class="profile-avatar-large" id="profileAvatarPreview"></div>
+        <div>
+          <div class="file-row">
+            <input type="file" id="avatarInput" accept="image/*" />
+          </div>
+          <div class="form-error" id="avatarError"></div>
+        </div>
+      </div>
+
+      <form id="profileForm">
+        <label>Username</label>
+        <input type="text" id="usernameInput" required maxlength="40" />
+        <button type="submit" class="submit-btn" id="profileSubmitBtn">Save changes</button>
+        <div class="form-error" id="profileError"></div>
+        <div class="form-success" id="profileSuccess" style="display:none;">Saved.</div>
+      </form>
+    </div>
+
+    <div class="sheet" style="margin-top:16px;">
+      <h2>Achievements</h2>
+      <div id="achievementGrid" class="achievement-grid">Loading…</div>
+    </div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+if (initAuthNav(true)) {
+  const avatarPreview = document.getElementById('profileAvatarPreview');
+  const avatarInput = document.getElementById('avatarInput');
+  const avatarError = document.getElementById('avatarError');
+  const usernameInput = document.getElementById('usernameInput');
+  const profileForm = document.getElementById('profileForm');
+  const profileSubmitBtn = document.getElementById('profileSubmitBtn');
+  const profileError = document.getElementById('profileError');
+  const profileSuccess = document.getElementById('profileSuccess');
+  const achievementGrid = document.getElementById('achievementGrid');
+
+  function renderAvatarPreview(user) {
+    avatarPreview.innerHTML = user.avatar_filename
+      ? `<img src="/uploads/${user.avatar_filename}" alt="${escapeHtml(user.username)}" />`
+      : escapeHtml((user.username || '?').charAt(0).toUpperCase());
+  }
+
+  function renderAchievements(achievements) {
+    achievementGrid.innerHTML = achievements.map(a => `
+      <div class="achievement-card ${a.achieved ? 'achieved' : 'locked'}">
+        <div class="achievement-icon">${a.icon}</div>
+        <div class="achievement-label">${escapeHtml(a.label)}</div>
+        <div class="achievement-desc">${escapeHtml(a.description)}</div>
+      </div>
+    `).join('');
+  }
+
+  async function loadProfile() {
+    try {
+      const res = await fetch('/api/me', { headers: authHeaders() });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = '/login?next=/profile';
+        return;
+      }
+      const data = await res.json();
+      usernameInput.value = data.username;
+      renderAvatarPreview(data);
+      renderAchievements(data.achievements);
+      // Keep the header avatar in sync in case it drifted (e.g. edited elsewhere).
+      setAuth(getToken(), { id: data.id, username: data.username, avatar_filename: data.avatar_filename });
+    } catch (err) {
+      achievementGrid.textContent = 'Could not load your profile.';
+    }
+  }
+  loadProfile();
+
+  avatarInput.addEventListener('change', async () => {
+    const file = avatarInput.files[0];
+    if (!file) return;
+    avatarError.style.display = 'none';
+    const fd = new FormData();
+    fd.append('avatar', file);
+    try {
+      const res = await fetch('/api/me/avatar', { method: 'POST', headers: authHeaders(), body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not update profile picture');
+      const user = getStoredUser();
+      setAuth(getToken(), { ...user, avatar_filename: data.avatar_filename });
+      renderAvatarPreview({ username: user.username, avatar_filename: data.avatar_filename });
+    } catch (err) {
+      avatarError.textContent = err.message;
+      avatarError.style.display = 'block';
+    }
+  });
+
+  profileForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    profileError.style.display = 'none';
+    profileSuccess.style.display = 'none';
+    profileSubmitBtn.disabled = true;
+    try {
+      const res = await fetch('/api/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ username: usernameInput.value.trim() })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save changes');
+      setAuth(data.token, data.user);
+      profileSuccess.style.display = 'block';
+    } catch (err) {
+      profileError.textContent = err.message;
+      profileError.style.display = 'block';
+    } finally {
+      profileSubmitBtn.disabled = false;
+    }
+  });
+}
+</script>
+</body>
+</html>
