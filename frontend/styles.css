@@ -226,6 +226,24 @@ header p {
    scroll their own content below the shared header. */
 .page-body { flex: 1; overflow-y: auto; padding: 20px 16px 40px; }
 .page-title { font-family: 'Fraunces', serif; font-size: 1.3rem; margin: 4px 0 16px; }
+.album-heading { font-family: 'Fraunces', serif; font-size: 1.05rem; font-weight: 600; margin: 0 0 10px; color: var(--mist); }
+
+/* Gallery album tiles (gallery.html) — click to open, Pinterest-board style */
+.album-picker { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.album-tile {
+  display: block; width: 100%; text-align: left; padding: 0;
+  border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  background: #FBFDFE; cursor: pointer; font: inherit; color: inherit;
+}
+.album-cover {
+  width: 100%; height: 120px;
+  background: var(--cloudline);
+  display: flex; align-items: center; justify-content: center;
+}
+.album-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.album-cover-empty { color: var(--mist); font-size: 0.75rem; padding: 0 10px; text-align: center; }
+.album-name { padding: 10px 12px 2px; font-weight: 600; font-size: 0.9rem; }
+.album-count { padding: 0 12px 10px; font-size: 0.75rem; color: var(--mist); font-family: 'IBM Plex Mono', monospace; }
 
 /* Card-styled form container, used by report.html and login.html */
 .sheet {

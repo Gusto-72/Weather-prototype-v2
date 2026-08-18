@@ -315,6 +315,26 @@ app.get('/api/me/reports', requireAuth, async (req, res) => {
   }
 });
 
+// The "liked posts" album — every post the viewer has liked, including
+// their own (liking your own post is allowed, and it should still show up
+// here; it's a separate album from "posts I've made", not a subset of it).
+app.get('/api/me/liked', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT r.id, r.weather_tag, r.image_filename, r.reporter_name, r.likes, r.points, r.created_at
+       FROM reports r
+       JOIN likes l ON l.report_id = r.id
+       WHERE l.user_id = $1 AND r.image_filename IS NOT NULL
+       ORDER BY l.created_at DESC`,
+      [req.user.id]
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load liked posts' });
+  }
+});
+
 // --- Points / first-to-report scoring ---
 // Deliberately simple for the prototype: a report counts as "first to
 // report" a weather event if no other report with the same weather_tag

@@ -25,44 +25,110 @@
 
   <div class="page-body">
     <h2 class="page-title">My gallery</h2>
-    <div id="galleryGrid" class="gallery-grid">Loading…</div>
+
+    <div id="albumPicker" class="album-picker">
+      <button type="button" class="album-tile" id="myPostsAlbumBtn">
+        <div class="album-cover" id="myPostsCover"></div>
+        <div class="album-name">Posts I've made</div>
+        <div class="album-count" id="myPostsCount"></div>
+      </button>
+      <button type="button" class="album-tile" id="likedAlbumBtn">
+        <div class="album-cover" id="likedCover"></div>
+        <div class="album-name">Posts I've liked</div>
+        <div class="album-count" id="likedCount"></div>
+      </button>
+    </div>
+
+    <div id="albumDetail" class="album-detail" hidden>
+      <button type="button" class="cancel-link" id="albumBackBtn" style="text-align:left;margin:0 0 12px;">← Albums</button>
+      <h3 class="album-heading" id="albumDetailTitle"></h3>
+      <div id="albumGrid" class="gallery-grid"></div>
+    </div>
   </div>
 </div>
 
 <script src="common.js"></script>
 <script>
 if (initAuthNav(true)) {
-  const galleryGrid = document.getElementById('galleryGrid');
+  const albumPicker = document.getElementById('albumPicker');
+  const albumDetail = document.getElementById('albumDetail');
+  const albumBackBtn = document.getElementById('albumBackBtn');
+  const albumDetailTitle = document.getElementById('albumDetailTitle');
+  const albumGrid = document.getElementById('albumGrid');
 
-  (async function loadGallery() {
+  const myPostsAlbumBtn = document.getElementById('myPostsAlbumBtn');
+  const myPostsCover = document.getElementById('myPostsCover');
+  const myPostsCount = document.getElementById('myPostsCount');
+  const likedAlbumBtn = document.getElementById('likedAlbumBtn');
+  const likedCover = document.getElementById('likedCover');
+  const likedCount = document.getElementById('likedCount');
+
+  let myRows = [];
+  let likedRows = [];
+
+  function renderCover(coverEl, countEl, rows) {
+    coverEl.innerHTML = rows.length > 0
+      ? `<img src="/uploads/${rows[0].image_filename}" alt="" />`
+      : `<span class="album-cover-empty">No photos yet</span>`;
+    countEl.textContent = `${rows.length} photo${rows.length === 1 ? '' : 's'}`;
+  }
+
+  function renderAlbumGrid(rows, metaFn) {
+    if (rows.length === 0) {
+      albumGrid.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">Nothing here yet</i>';
+      return;
+    }
+    albumGrid.innerHTML = rows.map(r => {
+      const meta = tagMeta(r.weather_tag);
+      return `
+        <a class="gallery-card" href="/photo?id=${r.id}">
+          <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
+          <div class="gallery-card-body">
+            <div class="gallery-tag">${meta.label}</div>
+            <div class="gallery-meta">${metaFn(r)}</div>
+          </div>
+        </a>
+      `;
+    }).join('');
+  }
+
+  function openAlbum(title, rows, metaFn) {
+    albumDetailTitle.textContent = title;
+    renderAlbumGrid(rows, metaFn);
+    albumPicker.hidden = true;
+    albumDetail.hidden = false;
+  }
+
+  myPostsAlbumBtn.addEventListener('click', () => {
+    openAlbum("Posts I've made", myRows, r => `${timeAgo(r.created_at)} · ${r.points} pts · ♡ ${r.likes}`);
+  });
+  likedAlbumBtn.addEventListener('click', () => {
+    openAlbum("Posts I've liked", likedRows, r => `${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)} · ♡ ${r.likes}`);
+  });
+  albumBackBtn.addEventListener('click', () => {
+    albumDetail.hidden = true;
+    albumPicker.hidden = false;
+  });
+
+  async function loadGallery() {
     try {
-      const res = await fetch('/api/me/reports', { headers: authHeaders() });
-      if (res.status === 401) {
+      const [myRes, likedRes] = await Promise.all([
+        fetch('/api/me/reports', { headers: authHeaders() }),
+        fetch('/api/me/liked', { headers: authHeaders() }),
+      ]);
+      if (myRes.status === 401 || likedRes.status === 401) {
         clearAuth();
         location.href = '/login?next=/gallery';
         return;
       }
-      const rows = await res.json();
-      if (rows.length === 0) {
-        galleryGrid.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">No photos yet — report the weather with a photo to start your gallery</i>';
-        return;
-      }
-      galleryGrid.innerHTML = rows.map(r => {
-        const meta = tagMeta(r.weather_tag);
-        return `
-          <a class="gallery-card" href="/photo?id=${r.id}">
-            <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
-            <div class="gallery-card-body">
-              <div class="gallery-tag">${meta.label}</div>
-              <div class="gallery-meta">${timeAgo(r.created_at)} · ${r.points} pts · ♡ ${r.likes}</div>
-            </div>
-          </a>
-        `;
-      }).join('');
+      [myRows, likedRows] = await Promise.all([myRes.json(), likedRes.json()]);
+      renderCover(myPostsCover, myPostsCount, myRows);
+      renderCover(likedCover, likedCount, likedRows);
     } catch (err) {
-      galleryGrid.textContent = 'Could not load your gallery.';
+      albumPicker.innerHTML = '<i style="color:var(--mist);font-size:0.85rem;">Could not load your gallery.</i>';
     }
-  })();
+  }
+  loadGallery();
 }
 </script>
 </body>
