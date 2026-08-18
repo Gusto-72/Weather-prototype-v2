@@ -154,6 +154,8 @@ header p {
 .achievement-icon { font-size: 1.6rem; }
 .achievement-label { font-weight: 600; font-size: 0.82rem; margin-top: 4px; }
 .achievement-desc { font-size: 0.72rem; color: var(--mist); margin-top: 2px; }
+.achievement-card.achieved .achievement-bonus { color: var(--ember); }
+.achievement-bonus { font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; font-weight: 700; color: var(--horizon); margin-top: 4px; }
 
 .leaderboard-list { display: flex; flex-direction: column; gap: 8px; }
 .leaderboard-row {

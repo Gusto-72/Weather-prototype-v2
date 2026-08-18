@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Daily quests — Squallcast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="header-inner">
+      <a href="/" class="brand"><h1>Squallcast</h1></a>
+      <nav class="site-nav">
+        <a href="/">Home</a>
+        <a href="/explore">📌 Explore</a>
+        <a href="/leaderboard">🏆 Leaderboard</a>
+        <a href="/gallery">🖼️ My gallery</a>
+      </nav>
+      <button type="button" class="header-btn" id="authToggle">Log in</button>
+    </div>
+  </header>
+
+  <div class="page-body">
+    <h2 class="page-title">Today's quests</h2>
+    <p class="posting-as" id="questsSubtitle">New quests every day — post a matching report to complete one.</p>
+    <div id="questGrid" class="achievement-grid">Loading…</div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+if (initAuthNav(true)) {
+  const questGrid = document.getElementById('questGrid');
+
+  async function loadQuests() {
+    try {
+      const res = await fetch('/api/quests', { headers: authHeaders() });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = '/login?next=/quests';
+        return;
+      }
+      const data = await res.json();
+      questGrid.innerHTML = data.quests.map(q => `
+        <div class="achievement-card ${q.completed ? 'achieved' : 'locked'}">
+          <div class="achievement-icon">${q.icon}</div>
+          <div class="achievement-label">${escapeHtml(q.label)}</div>
+          <div class="achievement-desc">${escapeHtml(q.description)}</div>
+          <div class="achievement-bonus">${q.completed ? '✓ Done — ' : ''}+${q.bonus} pts</div>
+        </div>
+      `).join('');
+    } catch (err) {
+      questGrid.textContent = 'Could not load today\'s quests.';
+    }
+  }
+  loadQuests();
+}
+</script>
+</body>
+</html>

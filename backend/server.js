@@ -110,6 +110,16 @@ async function ensureSchema() {
       UNIQUE (report_id, user_id)
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS quest_completions (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      quest_key TEXT NOT NULL,
+      quest_date DATE NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (user_id, quest_key, quest_date)
+    )
+  `);
 }
 
 function requireAuth(req, res, next) {
@@ -333,6 +343,65 @@ async function scoreReport(client, { lat, lng, weatherTag, hasPhoto }) {
   return { points, isFirst };
 }
 
+// --- Daily quests ---
+// A fixed pool of quest templates; each day a deterministic, date-seeded
+// pick of DAILY_QUEST_COUNT of them becomes "today's quests" — the same set
+// for every user, stable across requests, with nothing stored in the DB to
+// say which quests are active today (it's just a function of the date).
+// `check` is evaluated against a report at the moment it's submitted; hours
+// are UTC (containers default to UTC, so this avoids per-server-timezone
+// drift rather than trying to track each user's local time).
+const DAILY_QUEST_COUNT = 3;
+const QUEST_POOL = [
+  { key: 'morning_report', icon: '🌅', label: 'Early Bird', description: 'Post a report before 9am', bonus: 15, check: (r) => r.createdAt.getUTCHours() < 9 },
+  { key: 'evening_report', icon: '🌆', label: 'Night Owl', description: 'Post a report after 8pm', bonus: 15, check: (r) => r.createdAt.getUTCHours() >= 20 },
+  { key: 'report_rain', icon: '🌧️', label: 'Rain Watch', description: 'Report rain', bonus: 10, check: (r) => r.weatherTag === 'rain' },
+  { key: 'report_storm', icon: '⛈️', label: 'Storm Alert', description: 'Report a storm', bonus: 15, check: (r) => r.weatherTag === 'storm' },
+  { key: 'report_snow', icon: '❄️', label: 'Snow Day', description: 'Report snow', bonus: 15, check: (r) => r.weatherTag === 'snow' },
+  { key: 'photo_report', icon: '📸', label: 'Say Cheese', description: 'Post a report with a photo', bonus: 10, check: (r) => Boolean(r.hasPhoto) },
+  { key: 'note_report', icon: '📝', label: 'Storyteller', description: 'Post a report with a note', bonus: 5, check: (r) => Boolean(r.hasNote) },
+];
+
+function todayDateString() {
+  return new Date().toISOString().slice(0, 10); // UTC calendar date, e.g. "2026-08-19"
+}
+
+// Small deterministic PRNG seeded from the date string, so "today's quests"
+// come out identical on every request without persisting a selection.
+function questsForDate(dateStr, count) {
+  let seed = 0;
+  for (let i = 0; i < dateStr.length; i++) seed = (seed * 31 + dateStr.charCodeAt(i)) >>> 0;
+  const pool = [...QUEST_POOL];
+  const picked = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const idx = seed % pool.length;
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+app.get('/api/quests', requireAuth, async (req, res) => {
+  try {
+    const dateStr = todayDateString();
+    const todaysQuests = questsForDate(dateStr, DAILY_QUEST_COUNT);
+    const { rows } = await pool.query(
+      'SELECT quest_key FROM quest_completions WHERE user_id = $1 AND quest_date = $2',
+      [req.user.id, dateStr]
+    );
+    const completedKeys = new Set(rows.map((r) => r.quest_key));
+    res.json({
+      date: dateStr,
+      quests: todaysQuests.map(({ key, icon, label, description, bonus }) => ({
+        key, icon, label, description, bonus, completed: completedKeys.has(key),
+      })),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load quests' });
+  }
+});
+
 // --- Reports ---
 
 // The map is meant to show current conditions, not a permanent archive —
@@ -502,6 +571,34 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
       weatherTag,
       hasPhoto: Boolean(imageFilename)
     });
+
+    // Fold in any daily quest bonuses this report satisfies. Checked and
+    // recorded inside the same transaction so a quest can't be double-paid
+    // by two near-simultaneous submissions — the UNIQUE constraint on
+    // quest_completions plus ON CONFLICT DO NOTHING makes the second insert
+    // a no-op instead of a duplicate reward.
+    const dateStr = todayDateString();
+    const reportForQuestCheck = {
+      weatherTag,
+      hasPhoto: Boolean(imageFilename),
+      hasNote: Boolean(note && note.trim()),
+      createdAt: new Date(),
+    };
+    let questBonus = 0;
+    const completedQuests = [];
+    for (const quest of questsForDate(dateStr, DAILY_QUEST_COUNT)) {
+      if (!quest.check(reportForQuestCheck)) continue;
+      const insertResult = await client.query(
+        `INSERT INTO quest_completions (user_id, quest_key, quest_date) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, quest_key, quest_date) DO NOTHING`,
+        [req.user.id, quest.key, dateStr]
+      );
+      if (insertResult.rowCount > 0) {
+        questBonus += quest.bonus;
+        completedQuests.push({ key: quest.key, icon: quest.icon, label: quest.label, bonus: quest.bonus });
+      }
+    }
+
     const { rows } = await client.query(
       `INSERT INTO reports (lat, lng, note, weather_tag, image_filename, reporter_name, user_id, points, is_first_report)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
@@ -513,12 +610,12 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
         imageFilename,
         req.user.username,
         req.user.id,
-        points,
+        points + questBonus,
         isFirst
       ]
     );
     await client.query('COMMIT');
-    res.status(201).json(rows[0]);
+    res.status(201).json({ ...rows[0], quests_completed: completedQuests });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);

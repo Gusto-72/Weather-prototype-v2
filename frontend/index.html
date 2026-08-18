@@ -17,6 +17,7 @@
       <p id="reportCount">— loading reports —</p>
       <nav class="site-nav">
         <a href="/explore">📌 Explore</a>
+        <a href="/quests">🎯 Quests</a>
         <a href="/leaderboard">🏆 Leaderboard</a>
         <a href="/gallery">🖼️ My gallery</a>
       </nav>
@@ -43,7 +44,10 @@ initAuthNav(false);
   const points = params.get('points');
   if (points) {
     const first = params.get('first') === '1';
-    showPointsToast(first ? `🥇 First to report! +${points} points` : `+${points} points`);
+    const quests = params.get('quests');
+    let message = first ? `🥇 First to report! +${points} points` : `+${points} points`;
+    if (quests) message += ` · 🎯 Quest complete: ${quests.split(',').join(', ')}`;
+    showPointsToast(message);
     history.replaceState(null, '', location.pathname);
   }
 })();

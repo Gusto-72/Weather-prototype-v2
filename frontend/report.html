@@ -16,6 +16,7 @@
       <nav class="site-nav">
         <a href="/">Home</a>
         <a href="/explore">📌 Explore</a>
+        <a href="/quests">🎯 Quests</a>
         <a href="/leaderboard">🏆 Leaderboard</a>
         <a href="/gallery">🖼️ My gallery</a>
       </nav>
@@ -147,7 +148,9 @@ if (initAuthNav(true)) {
         throw new Error(message);
       }
       const created = await res.json();
-      location.href = `/?points=${created.points}&first=${created.is_first_report ? '1' : '0'}`;
+      const questLabels = (created.quests_completed || []).map(q => q.label).join(',');
+      const questParam = questLabels ? `&quests=${encodeURIComponent(questLabels)}` : '';
+      location.href = `/?points=${created.points}&first=${created.is_first_report ? '1' : '0'}${questParam}`;
     } catch (err) {
       formError.textContent = err.message || 'Something went wrong submitting your report. Try again.';
       formError.style.display = 'block';

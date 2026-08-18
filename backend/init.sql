@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS likes (
   UNIQUE (report_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS quest_completions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  quest_key TEXT NOT NULL,
+  quest_date DATE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, quest_key, quest_date)
+);
+
 CREATE TABLE IF NOT EXISTS comments (
   id SERIAL PRIMARY KEY,
   report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
