@@ -44,20 +44,21 @@ Or, if you push this to a private git repo, just `git clone` it on the server in
 
 ### 3. Set up secrets
 
-Set a real `JWT_SECRET` in `docker-compose.yml` (used to sign login
-sessions) — any long random string, e.g. generate one with
-`openssl rand -hex 32`.
-
-For AI photo verification, create a file named `.env` next to
-`docker-compose.yml` (this file is gitignored — never commit a real API key)
-containing:
+Create a file named `.env` next to `docker-compose.yml` (this file is
+gitignored — its contents are never committed) containing:
 
 ```
+JWT_SECRET=your-long-random-string-here
 ANTHROPIC_API_KEY=sk-ant-your-key-here
 ```
 
-Get a key from [console.anthropic.com](https://console.anthropic.com). Each
-photo upload costs a fraction of a cent to verify.
+`JWT_SECRET` signs login sessions — any long random string works, e.g.
+generate one with `openssl rand -hex 32`. Changing it later logs everyone
+out (existing tokens stop validating).
+
+`ANTHROPIC_API_KEY` powers AI photo verification — get one from
+[console.anthropic.com](https://console.anthropic.com). Each photo upload
+costs a fraction of a cent to verify.
 
 ### 4. Start it
 
