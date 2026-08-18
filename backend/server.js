@@ -335,11 +335,15 @@ async function scoreReport(client, { lat, lng, weatherTag, hasPhoto }) {
 
 // --- Reports ---
 
+// The map is meant to show current conditions, not a permanent archive —
+// reports age off it after a day. They're still reachable everywhere else
+// (Explore, My gallery, direct /photo?id= links, the leaderboard) since
+// none of those query this endpoint.
 app.get('/api/reports', async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT id, lat, lng, note, weather_tag, image_filename, reporter_name, likes, points, is_first_report, created_at
-       FROM reports ORDER BY created_at DESC LIMIT 500`
+       FROM reports WHERE created_at > now() - interval '1 day' ORDER BY created_at DESC LIMIT 500`
     );
     res.json(rows);
   } catch (err) {
