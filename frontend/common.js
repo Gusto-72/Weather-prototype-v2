@@ -121,6 +121,85 @@ function authenticityBadgeHtml(r) {
   return `<span class="authenticity-badge ${verified ? 'verified' : 'unverified'}">${verified ? '✅ Verified' : '⚠️ Unverified'}</span>`;
 }
 
+// --- Flag-report modal ---
+// A single overlay dialog injected into <body> on first use and reused for
+// every flag button on the page (map popups only ever show one at a time,
+// and /photo has just one report), rather than the browser's native prompt().
+
+let flagModalEl = null;
+let flagModalContext = null; // { reportId, onDone }
+
+function ensureFlagModal() {
+  if (flagModalEl) return flagModalEl;
+  flagModalEl = document.createElement('div');
+  flagModalEl.className = 'modal-overlay';
+  flagModalEl.innerHTML = `
+    <div class="modal-box">
+      <h3>Report this post</h3>
+      <p class="modal-hint">Let us know if this looks faked — a photo of a photo, wrong location, anything that doesn't add up. Optional.</p>
+      <textarea id="flagReasonInput" rows="3" maxlength="240" placeholder="Why are you reporting this? (optional)"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="cancel-link" id="flagModalCancel">Cancel</button>
+        <button type="button" class="submit-btn modal-submit-btn" id="flagModalSubmit">Submit report</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(flagModalEl);
+  flagModalEl.addEventListener('click', (e) => { if (e.target === flagModalEl) closeFlagModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && flagModalEl.classList.contains('open')) closeFlagModal(); });
+  flagModalEl.querySelector('#flagModalCancel').addEventListener('click', closeFlagModal);
+  flagModalEl.querySelector('#flagModalSubmit').addEventListener('click', submitFlagModal);
+  return flagModalEl;
+}
+
+function closeFlagModal() {
+  if (flagModalEl) flagModalEl.classList.remove('open');
+  flagModalContext = null;
+}
+
+function openFlagModal(reportId, onDone) {
+  const modal = ensureFlagModal();
+  flagModalContext = { reportId, onDone };
+  const submitBtn = modal.querySelector('#flagModalSubmit');
+  submitBtn.disabled = false;
+  submitBtn.textContent = 'Submit report';
+  modal.querySelector('#flagReasonInput').value = '';
+  modal.classList.add('open');
+  modal.querySelector('#flagReasonInput').focus();
+}
+
+async function submitFlagModal() {
+  if (!flagModalContext) return;
+  const { reportId, onDone } = flagModalContext;
+  const modal = flagModalEl;
+  const reasonInput = modal.querySelector('#flagReasonInput');
+  const submitBtn = modal.querySelector('#flagModalSubmit');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Submitting…';
+  try {
+    const res = await fetch(`/api/reports/${reportId}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ reason: reasonInput.value.trim() }),
+    });
+    if (res.status === 401) {
+      clearAuth();
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
+    if (res.ok) {
+      closeFlagModal();
+      if (onDone) onDone();
+    } else {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+    }
+  } catch (err) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Submit report';
+  }
+}
+
 // --- Report detail markup + like/comment wiring ---
 // Shared by the map popup (index.html) and the full photo page (photo.html).
 
@@ -186,32 +265,12 @@ async function wireInteractions(container, reportId) {
     flagBtn.textContent = flagged ? '🚩 Reported' : '🚩 Report';
   }
 
-  flagBtn.addEventListener('click', async () => {
+  flagBtn.addEventListener('click', () => {
     if (!getStoredUser()) {
       location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
       return;
     }
-    const reason = prompt('Why are you reporting this post? (optional — e.g. "looks like a photo of a screen")') || '';
-    flagBtn.disabled = true;
-    try {
-      const res = await fetch(`/api/reports/${reportId}/flag`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ reason: reason.trim() }),
-      });
-      if (res.status === 401) {
-        clearAuth();
-        location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
-        return;
-      }
-      if (res.ok) {
-        setFlaggedState(true);
-      } else {
-        flagBtn.disabled = false;
-      }
-    } catch (err) {
-      flagBtn.disabled = false;
-    }
+    openFlagModal(reportId, () => setFlaggedState(true));
   });
 
   const commentsBox = container.querySelector('[data-comments]');
