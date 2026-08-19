@@ -70,6 +70,8 @@ like Firebase/Supabase Auth before a public launch.
   if there are only 1-2 posters); excludes your own posts when logged in
 - `/gallery` — two clickable album tiles, "Posts I've made" and "Posts I've
   liked" (liking your own post puts it in both)
+- Flag any report once per account (🚩 Report, next to Like) if it looks
+  faked — see "Community flagging" below
 
 **Gamification**
 - Points: +10 base, +5 for a photo, +20 for being first to report a given
@@ -112,6 +114,7 @@ gitignored — its contents are never committed) containing:
 ```
 JWT_SECRET=your-long-random-string-here
 ANTHROPIC_API_KEY=sk-ant-your-key-here
+ADMIN_SECRET=your-long-random-string-here
 ```
 
 `JWT_SECRET` signs login sessions — any long random string works, e.g.
@@ -123,6 +126,11 @@ out (existing tokens stop validating).
 costs a fraction of a cent to verify. Without a valid key, report
 submission fails whenever a photo is attached (everything else keeps
 working).
+
+`ADMIN_SECRET` (optional) — another random string (`openssl rand -hex 24`
+works fine), gates the flagged-reports review endpoint. Leave it unset and
+that endpoint just always refuses — nothing else depends on it. See
+"Community flagging" below.
 
 ### 4. Start it
 
@@ -237,6 +245,23 @@ location. A report is rejected only when EXIF data is present and clearly
 contradicts the claim — missing EXIF (common, especially after apps or
 messaging services strip it) just shows as "⚠️ Unverified" rather than
 blocking the post. Passing either check (or both) shows "✅ Verified".
+
+## Community flagging
+
+Automated checks (AI content match + EXIF authenticity) can't catch
+everything — a photo of a photo, or a request crafted to bypass the app
+entirely, would pass both. Any logged-in user can flag a report once
+(🚩 Report, with an optional reason) as a human backstop for exactly that
+gap. Flag counts aren't shown publicly, to avoid turning it into a
+pile-on/harassment vector — they're only visible via:
+
+```
+GET /api/admin/flagged-reports?secret=YOUR_ADMIN_SECRET
+```
+
+which lists flagged reports sorted by flag count, with each flag's reason.
+Flagging doesn't take any automatic action (nothing is hidden or deleted)
+— it's purely a queue for a human to review and act on manually for now.
 
 ## Natural next steps once this proves the core loop
 

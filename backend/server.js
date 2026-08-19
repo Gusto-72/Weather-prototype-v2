@@ -184,6 +184,16 @@ async function ensureSchema() {
       UNIQUE (user_id, quest_key, quest_date)
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS report_flags (
+      id SERIAL PRIMARY KEY,
+      report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reason TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (report_id, user_id)
+    )
+  `);
 }
 
 function requireAuth(req, res, next) {
@@ -595,15 +605,21 @@ app.get('/api/reports/:id', optionalAuth, async (req, res) => {
     );
 
     let likedByMe = false;
+    let flaggedByMe = false;
     if (req.user) {
       const likeCheck = await pool.query(
         'SELECT 1 FROM likes WHERE report_id = $1 AND user_id = $2',
         [reportId, req.user.id]
       );
       likedByMe = likeCheck.rows.length > 0;
+      const flagCheck = await pool.query(
+        'SELECT 1 FROM report_flags WHERE report_id = $1 AND user_id = $2',
+        [reportId, req.user.id]
+      );
+      flaggedByMe = flagCheck.rows.length > 0;
     }
 
-    res.json({ ...reportResult.rows[0], comments: commentsResult.rows, liked_by_me: likedByMe });
+    res.json({ ...reportResult.rows[0], comments: commentsResult.rows, liked_by_me: likedByMe, flagged_by_me: flaggedByMe });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load report' });
@@ -760,6 +776,58 @@ app.post('/api/reports/:id/like', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Failed to like report' });
   } finally {
     client.release();
+  }
+});
+
+// Lets any logged-in user flag a report as suspicious (photo-of-a-photo,
+// AI-verification bypass, etc.) — the automated checks catch what they can,
+// this catches what a human notices. One flag per user per report, same
+// ON CONFLICT DO NOTHING idempotency as likes. Counts aren't shown publicly
+// (avoids turning this into a pile-on/harassment vector); see
+// GET /api/admin/flagged-reports for reviewing them.
+app.post('/api/reports/:id/flag', requireAuth, async (req, res) => {
+  try {
+    const reportId = Number(req.params.id);
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 240) || null : null;
+
+    const insertResult = await pool.query(
+      `INSERT INTO report_flags (report_id, user_id, reason) VALUES ($1, $2, $3)
+       ON CONFLICT (report_id, user_id) DO NOTHING`,
+      [reportId, req.user.id, reason]
+    );
+    if (insertResult.rowCount === 0) {
+      return res.json({ flagged: true, already_flagged: true });
+    }
+    const reportCheck = await pool.query('SELECT id FROM reports WHERE id = $1', [reportId]);
+    if (reportCheck.rows.length === 0) return res.status(404).json({ error: 'Report not found' });
+    res.json({ flagged: true, already_flagged: false });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to flag report' });
+  }
+});
+
+// Simple shared-secret gate rather than a full admin-role system — good
+// enough for a small-testers app with one developer reviewing flags.
+// Disabled entirely (always 403) unless ADMIN_SECRET is set in .env.
+const ADMIN_SECRET = process.env.ADMIN_SECRET;
+app.get('/api/admin/flagged-reports', async (req, res) => {
+  if (!ADMIN_SECRET || req.query.secret !== ADMIN_SECRET) {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  try {
+    const { rows } = await pool.query(`
+      SELECT r.*, COUNT(f.id)::int AS flag_count,
+             json_agg(json_build_object('reason', f.reason, 'flagged_at', f.created_at) ORDER BY f.created_at DESC) AS flags
+      FROM reports r
+      JOIN report_flags f ON f.report_id = r.id
+      GROUP BY r.id
+      ORDER BY flag_count DESC, MAX(f.created_at) DESC
+    `);
+    res.json(rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load flagged reports' });
   }
 });
 

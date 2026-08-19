@@ -135,6 +135,7 @@ function buildDetailHtml(r) {
     <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)} · ${r.points} pts</div>
     <div class="popup-actions">
       <button class="like-btn" data-action="like"><span class="like-icon">♡</span> <span class="like-count">${r.likes}</span></button>
+      <button class="flag-btn" data-action="flag" type="button">🚩 Report</button>
     </div>
     <div class="comment-list" data-comments>Loading comments…</div>
     <form class="comment-form" data-comment-form>
@@ -179,11 +180,46 @@ async function wireInteractions(container, reportId) {
     }
   });
 
+  const flagBtn = container.querySelector('[data-action="flag"]');
+  function setFlaggedState(flagged) {
+    flagBtn.disabled = !!flagged;
+    flagBtn.textContent = flagged ? '🚩 Reported' : '🚩 Report';
+  }
+
+  flagBtn.addEventListener('click', async () => {
+    if (!getStoredUser()) {
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
+    const reason = prompt('Why are you reporting this post? (optional — e.g. "looks like a photo of a screen")') || '';
+    flagBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/reports/${reportId}/flag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (res.status === 401) {
+        clearAuth();
+        location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+        return;
+      }
+      if (res.ok) {
+        setFlaggedState(true);
+      } else {
+        flagBtn.disabled = false;
+      }
+    } catch (err) {
+      flagBtn.disabled = false;
+    }
+  });
+
   const commentsBox = container.querySelector('[data-comments]');
   async function refreshComments() {
-    const res = await fetch(`/api/reports/${reportId}`);
+    const res = await fetch(`/api/reports/${reportId}`, { headers: authHeaders() });
     const data = await res.json();
     setLikedState(data.liked_by_me);
+    setFlaggedState(data.flagged_by_me);
     if (data.comments.length === 0) {
       commentsBox.innerHTML = '<i style="color:var(--mist);font-size:0.78rem;">No comments yet</i>';
     } else {

@@ -115,6 +115,7 @@ function buildPopupHtml(r) {
       <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)}</div>
       <div class="popup-actions">
         <button class="like-btn" data-action="like"><span class="like-icon">♡</span> <span class="like-count">${r.likes}</span></button>
+        <button class="flag-btn" data-action="flag" type="button">🚩 Report</button>
         <a href="/photo?id=${r.id}" class="view-full-link">View full →</a>
       </div>
       <div class="comment-list" data-comments>Loading comments…</div>

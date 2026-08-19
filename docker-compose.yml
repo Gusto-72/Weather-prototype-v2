@@ -26,10 +26,11 @@ services:
     environment:
       DATABASE_URL: postgres://weatherapp:weatherapp@db:5432/weatherapp
       PORT: 3000
-      # Both pulled from a .env file (gitignored) next to this file — never
+      # All pulled from a .env file (gitignored) next to this file — never
       # hardcode real secrets here. See README for setup.
       JWT_SECRET: ${JWT_SECRET}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ADMIN_SECRET: ${ADMIN_SECRET}
     ports:
       - "80:3000"
     volumes:
