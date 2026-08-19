@@ -54,6 +54,7 @@ async function loadExplore() {
           <img src="/uploads/${r.image_filename}" alt="${meta.label}" loading="lazy" />
           <div class="explore-card-body">
             <div class="gallery-tag">${meta.label}</div>
+            ${authenticityBadgeHtml(r)}
             <div class="gallery-meta">${escapeHtml(r.reporter_name)} · ♡ ${r.likes}</div>
           </div>
         </a>

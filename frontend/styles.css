@@ -372,6 +372,16 @@ header p {
   border-radius: 999px;
   margin-bottom: 6px;
 }
+.authenticity-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  margin: 0 0 6px 6px;
+}
+.authenticity-badge.verified { background: rgba(46,125,91,0.12); color: #2E7D5B; }
+.authenticity-badge.unverified { background: rgba(93,122,148,0.14); color: var(--mist); }
 .note { font-size: 0.86rem; margin: 4px 0 8px; line-height: 1.35; }
 
 /* Click-for-conditions popup (index.html) — official data from Open-Meteo,

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS reports (
   likes INTEGER NOT NULL DEFAULT 0,
   points INTEGER NOT NULL DEFAULT 0,
   is_first_report BOOLEAN NOT NULL DEFAULT false,
+  authenticity_status TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

@@ -85,6 +85,7 @@ if (initAuthNav(true)) {
           <img src="/uploads/${r.image_filename}" alt="${meta.label}" />
           <div class="gallery-card-body">
             <div class="gallery-tag">${meta.label}</div>
+            ${authenticityBadgeHtml(r)}
             <div class="gallery-meta">${metaFn(r)}</div>
           </div>
         </a>

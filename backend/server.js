@@ -5,6 +5,7 @@ const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Anthropic = require('@anthropic-ai/sdk');
+const exifr = require('exifr');
 const { Pool } = require('pg');
 
 const PORT = process.env.PORT || 3000;
@@ -86,6 +87,68 @@ async function verifyPhotoMatchesWeather(filePath, mimeType, weatherTag) {
   return JSON.parse(textBlock.text);
 }
 
+// --- Photo authenticity (EXIF) ---
+// Checks that the photo is genuinely fresh and from roughly the claimed
+// location — the parts of the original "GPS + camera + timestamp
+// verification" idea that a plain website can actually enforce (no device
+// attestation without a native app). Camera photos often embed when and
+// where they were taken; downloaded/old/edited images usually don't, or
+// disagree with the claim.
+const MAX_PHOTO_AGE_MIN = 60; // photo must have been taken within the last hour
+const MAX_CLOCK_SKEW_MIN = 5; // tolerate a little drift before calling a future timestamp suspicious
+const MAX_GPS_DISTANCE_KM = 5; // matches the "~5km" scale already used for first-to-report clustering
+
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Returns { status: 'verified' | 'unverified' } or { status: 'rejected', reason }.
+// 'verified' means at least one of (timestamp, GPS) was present in the EXIF
+// data and checked out; 'unverified' means neither was present to check —
+// common (many phones/browsers strip this), and not treated as suspicious
+// on its own. Only an EXIF value that's actually present and clearly wrong
+// causes a rejection.
+async function verifyPhotoAuthenticity(filePath, claimedLat, claimedLng) {
+  let exif = null;
+  try {
+    exif = await exifr.parse(filePath, { gps: true });
+  } catch (err) {
+    exif = null; // unreadable/no EXIF segment — treated as unverified below, not an error
+  }
+
+  let timestampPassed = false;
+  const photoTime = exif && (exif.DateTimeOriginal || exif.CreateDate);
+  if (photoTime instanceof Date && !isNaN(photoTime.getTime())) {
+    const ageMin = (Date.now() - photoTime.getTime()) / 60000;
+    if (ageMin > MAX_PHOTO_AGE_MIN) {
+      const ageDescription = ageMin > 120 ? `${Math.round(ageMin / 60)} hours` : `${Math.round(ageMin)} minutes`;
+      return { status: 'rejected', reason: `This photo appears to be about ${ageDescription} old — reports need a photo taken within the last hour.` };
+    }
+    if (ageMin < -MAX_CLOCK_SKEW_MIN) {
+      return { status: 'rejected', reason: "This photo's timestamp is in the future, which usually means its metadata was altered." };
+    }
+    timestampPassed = true;
+  }
+
+  let gpsPassed = false;
+  const photoLat = exif && exif.latitude;
+  const photoLng = exif && exif.longitude;
+  if (typeof photoLat === 'number' && typeof photoLng === 'number') {
+    const distanceKm = haversineDistanceKm(photoLat, photoLng, claimedLat, claimedLng);
+    if (distanceKm > MAX_GPS_DISTANCE_KM) {
+      return { status: 'rejected', reason: `This photo's location is about ${Math.round(distanceKm)}km from where you're reporting — too far to be the same event.` };
+    }
+    gpsPassed = true;
+  }
+
+  return { status: (timestampPassed || gpsPassed) ? 'verified' : 'unverified' };
+}
+
 // Runs on every boot, not just first startup, so upgrading an existing
 // deployment (with data already in the `db_data` volume) still gets the new
 // `users` table and `reports.user_id` column — init.sql only runs once, on a
@@ -101,6 +164,7 @@ async function ensureSchema() {
   `);
   await pool.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_filename TEXT`);
+  await pool.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS authenticity_status TEXT`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS likes (
       id SERIAL PRIMARY KEY,
@@ -304,7 +368,7 @@ app.post('/api/me/avatar', requireAuth, upload.single('avatar'), async (req, res
 app.get('/api/me/reports', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT id, lat, lng, note, weather_tag, image_filename, reporter_name, likes, points, is_first_report, created_at
+      `SELECT id, lat, lng, note, weather_tag, image_filename, reporter_name, likes, points, is_first_report, authenticity_status, created_at
        FROM reports WHERE user_id = $1 AND image_filename IS NOT NULL ORDER BY created_at DESC`,
       [req.user.id]
     );
@@ -321,7 +385,7 @@ app.get('/api/me/reports', requireAuth, async (req, res) => {
 app.get('/api/me/liked', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT r.id, r.weather_tag, r.image_filename, r.reporter_name, r.likes, r.points, r.created_at
+      `SELECT r.id, r.weather_tag, r.image_filename, r.reporter_name, r.likes, r.points, r.authenticity_status, r.created_at
        FROM reports r
        JOIN likes l ON l.report_id = r.id
        WHERE l.user_id = $1 AND r.image_filename IS NOT NULL
@@ -431,7 +495,7 @@ app.get('/api/quests', requireAuth, async (req, res) => {
 app.get('/api/reports', async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT id, lat, lng, note, weather_tag, image_filename, reporter_name, likes, points, is_first_report, created_at
+      `SELECT id, lat, lng, note, weather_tag, image_filename, reporter_name, likes, points, is_first_report, authenticity_status, created_at
        FROM reports WHERE created_at > now() - interval '1 day' ORDER BY created_at DESC LIMIT 500`
     );
     res.json(rows);
@@ -489,7 +553,7 @@ app.get('/api/explore', optionalAuth, async (req, res) => {
       where += ` AND user_id IS DISTINCT FROM $${params.length}`;
     }
     const { rows } = await pool.query(
-      `SELECT id, weather_tag, image_filename, reporter_name, user_id, likes, points, created_at
+      `SELECT id, weather_tag, image_filename, reporter_name, user_id, likes, points, authenticity_status, created_at
        FROM reports ${where} ORDER BY created_at DESC LIMIT 300`,
       params
     );
@@ -556,6 +620,24 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
   const latNum = Number(lat);
   const lngNum = Number(lng);
 
+  let authenticityStatus = null;
+  if (req.file) {
+    // Cheap and local — runs before the paid Claude call below so a photo
+    // that's already going to be rejected doesn't burn an API call first.
+    let authenticity;
+    try {
+      authenticity = await verifyPhotoAuthenticity(req.file.path, latNum, lngNum);
+    } catch (err) {
+      console.error('Photo authenticity check failed:', err);
+      authenticity = { status: 'unverified' }; // don't fail the submission over a parsing bug
+    }
+    if (authenticity.status === 'rejected') {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: authenticity.reason });
+    }
+    authenticityStatus = authenticity.status;
+  }
+
   // Verify the photo actually shows the reported condition before it ever
   // reaches the database — done outside the DB transaction since it's a
   // multi-second external API call, not something that should hold a
@@ -620,8 +702,8 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
     }
 
     const { rows } = await client.query(
-      `INSERT INTO reports (lat, lng, note, weather_tag, image_filename, reporter_name, user_id, points, is_first_report)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO reports (lat, lng, note, weather_tag, image_filename, reporter_name, user_id, points, is_first_report, authenticity_status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
       [
         latNum,
         lngNum,
@@ -631,7 +713,8 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res) =
         req.user.username,
         req.user.id,
         points + questBonus,
-        isFirst
+        isFirst,
+        authenticityStatus
       ]
     );
     await client.query('COMMIT');

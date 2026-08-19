@@ -110,6 +110,7 @@ function buildPopupHtml(r) {
     <div class="popup-card" data-report-id="${r.id}">
       ${img}
       <span class="popup-tag">${meta.label}</span>
+      ${authenticityBadgeHtml(r)}
       <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
       <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)}</div>
       <div class="popup-actions">

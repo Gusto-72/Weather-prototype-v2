@@ -109,6 +109,18 @@ function initAuthNav(requireAuth) {
   return true;
 }
 
+// EXIF-based authenticity badge — only meaningful for reports with a photo.
+// 'verified' means the photo's own timestamp and/or GPS data checked out
+// against the claim; 'unverified' means neither was present in the photo's
+// metadata to check (common — many phones/browsers strip it), not that
+// anything looked wrong. Reports that failed the check outright are
+// rejected at submission time, so that state never reaches here.
+function authenticityBadgeHtml(r) {
+  if (!r.image_filename || !r.authenticity_status) return '';
+  const verified = r.authenticity_status === 'verified';
+  return `<span class="authenticity-badge ${verified ? 'verified' : 'unverified'}">${verified ? '✅ Verified' : '⚠️ Unverified'}</span>`;
+}
+
 // --- Report detail markup + like/comment wiring ---
 // Shared by the map popup (index.html) and the full photo page (photo.html).
 
@@ -118,6 +130,7 @@ function buildDetailHtml(r) {
   return `
     ${img}
     <span class="popup-tag">${meta.label}</span>
+    ${authenticityBadgeHtml(r)}
     <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
     <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)} · ${r.points} pts</div>
     <div class="popup-actions">
