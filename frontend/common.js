@@ -109,6 +109,97 @@ function initAuthNav(requireAuth) {
   return true;
 }
 
+// EXIF-based authenticity badge — only meaningful for reports with a photo.
+// 'verified' means the photo's own timestamp and/or GPS data checked out
+// against the claim; 'unverified' means neither was present in the photo's
+// metadata to check (common — many phones/browsers strip it), not that
+// anything looked wrong. Reports that failed the check outright are
+// rejected at submission time, so that state never reaches here.
+function authenticityBadgeHtml(r) {
+  if (!r.image_filename || !r.authenticity_status) return '';
+  const verified = r.authenticity_status === 'verified';
+  return `<span class="authenticity-badge ${verified ? 'verified' : 'unverified'}">${verified ? '✅ Verified' : '⚠️ Unverified'}</span>`;
+}
+
+// --- Flag-report modal ---
+// A single overlay dialog injected into <body> on first use and reused for
+// every flag button on the page (map popups only ever show one at a time,
+// and /photo has just one report), rather than the browser's native prompt().
+
+let flagModalEl = null;
+let flagModalContext = null; // { reportId, onDone }
+
+function ensureFlagModal() {
+  if (flagModalEl) return flagModalEl;
+  flagModalEl = document.createElement('div');
+  flagModalEl.className = 'modal-overlay';
+  flagModalEl.innerHTML = `
+    <div class="modal-box">
+      <h3>Report this post</h3>
+      <p class="modal-hint">Let us know if this looks faked — a photo of a photo, wrong location, anything that doesn't add up. Optional.</p>
+      <textarea id="flagReasonInput" rows="3" maxlength="240" placeholder="Why are you reporting this? (optional)"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="cancel-link" id="flagModalCancel">Cancel</button>
+        <button type="button" class="submit-btn modal-submit-btn" id="flagModalSubmit">Submit report</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(flagModalEl);
+  flagModalEl.addEventListener('click', (e) => { if (e.target === flagModalEl) closeFlagModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && flagModalEl.classList.contains('open')) closeFlagModal(); });
+  flagModalEl.querySelector('#flagModalCancel').addEventListener('click', closeFlagModal);
+  flagModalEl.querySelector('#flagModalSubmit').addEventListener('click', submitFlagModal);
+  return flagModalEl;
+}
+
+function closeFlagModal() {
+  if (flagModalEl) flagModalEl.classList.remove('open');
+  flagModalContext = null;
+}
+
+function openFlagModal(reportId, onDone) {
+  const modal = ensureFlagModal();
+  flagModalContext = { reportId, onDone };
+  const submitBtn = modal.querySelector('#flagModalSubmit');
+  submitBtn.disabled = false;
+  submitBtn.textContent = 'Submit report';
+  modal.querySelector('#flagReasonInput').value = '';
+  modal.classList.add('open');
+  modal.querySelector('#flagReasonInput').focus();
+}
+
+async function submitFlagModal() {
+  if (!flagModalContext) return;
+  const { reportId, onDone } = flagModalContext;
+  const modal = flagModalEl;
+  const reasonInput = modal.querySelector('#flagReasonInput');
+  const submitBtn = modal.querySelector('#flagModalSubmit');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Submitting…';
+  try {
+    const res = await fetch(`/api/reports/${reportId}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ reason: reasonInput.value.trim() }),
+    });
+    if (res.status === 401) {
+      clearAuth();
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
+    if (res.ok) {
+      closeFlagModal();
+      if (onDone) onDone();
+    } else {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit report';
+    }
+  } catch (err) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Submit report';
+  }
+}
+
 // --- Report detail markup + like/comment wiring ---
 // Shared by the map popup (index.html) and the full photo page (photo.html).
 
@@ -118,10 +209,12 @@ function buildDetailHtml(r) {
   return `
     ${img}
     <span class="popup-tag">${meta.label}</span>
+    ${authenticityBadgeHtml(r)}
     <div class="note">${r.note ? escapeHtml(r.note) : '<i>No note added</i>'}</div>
     <div class="popup-meta">${escapeHtml(r.reporter_name)} · ${timeAgo(r.created_at)} · ${r.points} pts</div>
     <div class="popup-actions">
       <button class="like-btn" data-action="like"><span class="like-icon">♡</span> <span class="like-count">${r.likes}</span></button>
+      <button class="flag-btn" data-action="flag" type="button">🚩 Report</button>
     </div>
     <div class="comment-list" data-comments>Loading comments…</div>
     <form class="comment-form" data-comment-form>
@@ -166,11 +259,26 @@ async function wireInteractions(container, reportId) {
     }
   });
 
+  const flagBtn = container.querySelector('[data-action="flag"]');
+  function setFlaggedState(flagged) {
+    flagBtn.disabled = !!flagged;
+    flagBtn.textContent = flagged ? '🚩 Reported' : '🚩 Report';
+  }
+
+  flagBtn.addEventListener('click', () => {
+    if (!getStoredUser()) {
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
+    openFlagModal(reportId, () => setFlaggedState(true));
+  });
+
   const commentsBox = container.querySelector('[data-comments]');
   async function refreshComments() {
-    const res = await fetch(`/api/reports/${reportId}`);
+    const res = await fetch(`/api/reports/${reportId}`, { headers: authHeaders() });
     const data = await res.json();
     setLikedState(data.liked_by_me);
+    setFlaggedState(data.flagged_by_me);
     if (data.comments.length === 0) {
       commentsBox.innerHTML = '<i style="color:var(--mist);font-size:0.78rem;">No comments yet</i>';
     } else {

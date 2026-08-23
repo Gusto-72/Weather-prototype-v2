@@ -372,6 +372,16 @@ header p {
   border-radius: 999px;
   margin-bottom: 6px;
 }
+.authenticity-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  margin: 0 0 6px 6px;
+}
+.authenticity-badge.verified { background: rgba(46,125,91,0.12); color: #2E7D5B; }
+.authenticity-badge.unverified { background: rgba(93,122,148,0.14); color: var(--mist); }
 .note { font-size: 0.86rem; margin: 4px 0 8px; line-height: 1.35; }
 
 /* Click-for-conditions popup (index.html) — official data from Open-Meteo,
@@ -395,6 +405,61 @@ header p {
 }
 .like-btn.liked { background: var(--ember); border-color: var(--ember); color: white; }
 .like-btn:disabled { cursor: default; opacity: 0.9; }
+.flag-btn {
+  border: none;
+  background: none;
+  padding: 5px 4px;
+  font-size: 0.76rem;
+  cursor: pointer;
+  color: var(--mist);
+  font-weight: 500;
+}
+.flag-btn:hover { color: var(--squall); text-decoration: underline; }
+.flag-btn:disabled { cursor: default; text-decoration: none; opacity: 0.7; }
+
+/* Flag-report modal — injected into <body> once by common.js, reused for
+   every flag button on the page. */
+.modal-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(20,43,69,0.45);
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 16px;
+}
+.modal-overlay.open { display: flex; }
+.modal-box {
+  background: var(--card-bg);
+  border-radius: var(--radius);
+  padding: 20px;
+  width: 100%;
+  max-width: 340px;
+  box-shadow: 0 12px 32px rgba(20,43,69,0.28);
+  font-family: 'Inter', sans-serif;
+}
+.modal-box h3 {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 1.15rem;
+  margin: 0 0 8px;
+  color: var(--squall);
+}
+.modal-hint { font-size: 0.8rem; color: var(--mist); line-height: 1.4; margin: 0 0 12px; }
+.modal-box textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.85rem;
+  resize: vertical;
+  margin-bottom: 14px;
+}
+.modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.modal-actions .cancel-link { margin: 0; }
+.modal-submit-btn { width: auto; margin-top: 0; padding: 9px 16px; font-size: 0.85rem; }
 .comment-list { max-height: 110px; overflow-y: auto; margin-bottom: 8px; }
 .comment-item { font-size: 0.78rem; margin-bottom: 6px; line-height: 1.3; }
 .comment-item b { color: var(--squall); }
